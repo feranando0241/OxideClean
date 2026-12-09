@@ -40,7 +40,7 @@ use std::thread;
 
 mod pairs;
 mod terms;
-pub use pairs::SimilarPair;
+pub use pairs::{SimilarPair, SimilarPairs};
 use terms::{Terms, term_weights, weighted_jaccard};
 
 /// Minimum similarity shown when the user doesn't choose one.
@@ -219,7 +219,9 @@ pub fn create_shingles(words: &[String], n: usize) -> Vec<String> {
     words.windows(n).map(|window| window.join(" ")).collect()
 }
 
-/// A document reduced to what the comparison looks at.
+/// A document reduced to what the comparison looks at. Two documents are
+/// equal when they have the same text: the same words and phrases, as often.
+#[derive(PartialEq)]
 struct Document {
     /// Its meaningful words, weighted by how often they appear.
     words: Terms,

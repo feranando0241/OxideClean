@@ -181,7 +181,7 @@ fn pairs_are_found_once_most_similar_first_and_unreadable_counted() {
     let files = vec![
         doc(&dir, "cv-2024.txt", cv),
         doc(&dir, "cv-2025.md", &format!("{cv} ciberseguridad")),
-        doc(&dir, "cv-copy.txt", cv),
+        doc(&dir, "cv-draft.txt", &format!("{cv} ciberseguridad redes")),
         doc(
             &dir,
             "recipe.txt",
@@ -192,25 +192,80 @@ fn pairs_are_found_once_most_similar_first_and_unreadable_counted() {
     ];
 
     let read = read_documents(&files, &no_progress);
-    let pairs = read.similar_pairs(50.0, &no_progress);
+    let found = read.similar_pairs(50.0, &no_progress);
 
     assert_eq!(read.count(), 4, "the blank file and the image are not read");
     assert_eq!(read.unreadable, 1);
-    let names: Vec<(&str, &str)> = pairs
+    assert!(found.same_text.is_empty());
+    let names: Vec<(&str, &str)> = found
+        .pairs
         .iter()
         .map(|p| (p.first.name(), p.second.name()))
         .collect();
     assert_eq!(
         names,
         [
-            ("cv-2024.txt", "cv-copy.txt"),
+            ("cv-2025.md", "cv-draft.txt"),
             ("cv-2024.txt", "cv-2025.md"),
-            ("cv-2025.md", "cv-copy.txt"),
+            ("cv-2024.txt", "cv-draft.txt"),
         ],
-        "each pair once, first by path, the identical one on top"
+        "each pair once, first by path, most similar on top"
     );
-    assert!(pairs[0].similarity_percentage >= 99.95);
-    assert!(pairs[1].similarity_percentage < 99.95);
+}
+
+#[test]
+fn copies_with_the_same_text_are_grouped_and_paired_once() {
+    let dir = temp_dir("similarity_pairs_copies");
+    let cv = "ingeniero software rust sistemas embebidos sensores arduino";
+    let files = vec![
+        doc(&dir, "a-cv.txt", cv),
+        // Same words in another format and layout: the same text
+        doc(
+            &dir,
+            "b-cv.md",
+            &format!(
+                "# Ingeniero\n\nsoftware, Rust: {}",
+                "sistemas embebidos sensores arduino"
+            ),
+        ),
+        doc(&dir, "c-cv-copy.txt", cv),
+        doc(&dir, "d-cv-new.txt", &format!("{cv} ciberseguridad")),
+        // Same words in another order: different phrases, so not the same text
+        doc(
+            &dir,
+            "e-shuffled.txt",
+            "arduino sensores embebidos sistemas rust software ingeniero",
+        ),
+    ];
+
+    let found = read_documents(&files, &no_progress).similar_pairs(0.0, &no_progress);
+
+    let groups: Vec<Vec<&str>> = found
+        .same_text
+        .iter()
+        .map(|g| g.iter().map(|f| f.name()).collect())
+        .collect();
+    assert_eq!(groups, [["a-cv.txt", "b-cv.md", "c-cv-copy.txt"]]);
+    let a_new = found
+        .pairs
+        .iter()
+        .find(|p| p.second.name() == "d-cv-new.txt" && p.first.name() == "a-cv.txt")
+        .expect("the group pairs with the new version through its first file");
+    assert_eq!((a_new.first_copies, a_new.second_copies), (2, 0));
+    assert!(
+        found
+            .pairs
+            .iter()
+            .all(|p| ![p.first.name(), p.second.name()]
+                .iter()
+                .any(|n| *n == "b-cv.md" || *n == "c-cv-copy.txt")),
+        "copies don't pair again on their own"
+    );
+    assert_eq!(
+        found.pairs.len(),
+        3,
+        "3 distinct texts: a pair for each two"
+    );
 }
 
 #[test]
@@ -220,5 +275,6 @@ fn pairs_of_fewer_than_two_documents_are_none() {
         &[doc(&dir, "only.txt", "documento solitario")],
         &no_progress,
     );
-    assert!(read.similar_pairs(0.0, &no_progress).is_empty());
+    let found = read.similar_pairs(0.0, &no_progress);
+    assert!(found.pairs.is_empty() && found.same_text.is_empty());
 }

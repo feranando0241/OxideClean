@@ -31,6 +31,7 @@ pub fn term_weights(terms: Vec<String>) -> Weights {
 /// what keeps comparing every pair of a few thousand documents in seconds.
 // ponytail: two different terms with the same 64-bit hash would count as
 // one; with a few thousand terms per document the odds are about 1 in 10^12.
+#[derive(PartialEq)]
 pub struct Terms {
     sorted: Vec<(u64, f64)>,
     total: f64,
@@ -57,6 +58,14 @@ impl Terms {
     /// How many distinct terms there are.
     pub fn count(&self) -> usize {
         self.sorted.len()
+    }
+
+    /// Feeds every term and weight to `hasher`: equal `Terms` hash the same.
+    pub fn hash_into(&self, hasher: &mut impl Hasher) {
+        for &(hash, weight) in &self.sorted {
+            hash.hash(hasher);
+            weight.to_bits().hash(hasher);
+        }
     }
 }
 

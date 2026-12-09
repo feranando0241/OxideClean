@@ -2,8 +2,8 @@
 //! every pair of similar documents in the folder.
 
 use crate::core::similarity::{
-    MAX_DOCUMENT_BYTES, RELATED, ReadDocuments, SimilarDocuments, SimilarPair, SimilarityMatch,
-    VERY_SIMILAR,
+    MAX_DOCUMENT_BYTES, RELATED, ReadDocuments, SimilarDocuments, SimilarPair, SimilarPairs,
+    SimilarityMatch, VERY_SIMILAR,
 };
 use crate::ui::style::{
     bar, bold, dim, folder_of, format_size, green, header, hint, plural, relative, truncate, yellow,
@@ -126,11 +126,12 @@ fn print_similarity_match(root: &Path, m: &SimilarityMatch) {
     );
 }
 
-/// Displays every pair of similar documents in the folder.
+/// Displays every pair of similar documents in the folder: first the
+/// groups of files with the same text, then the pairs of different ones.
 pub fn print_similar_pairs(
     root: &Path,
     read: &ReadDocuments,
-    pairs: &[SimilarPair],
+    found: &SimilarPairs,
     threshold: f64,
 ) {
     header("Similar documents in this folder");
@@ -140,35 +141,64 @@ pub fn print_similar_pairs(
     ));
     print_legend();
 
-    if pairs.is_empty() {
+    if !found.same_text.is_empty() {
+        println!("\n{}", bold("Same text in several files"));
+        hint("Copies, or the same document saved in another format. Compared once below.");
+        for group in &found.same_text {
+            println!();
+            for file in group {
+                println!("        {}", relative(&file.path, root));
+            }
+        }
+    }
+
+    if found.pairs.is_empty() {
+        let other = if found.same_text.is_empty() {
+            ""
+        } else {
+            "other "
+        };
         println!(
-            "\nNo two documents are at least {:.0}% similar ({} compared).",
-            threshold,
-            plural(read.count(), "document", "documents")
+            "\nNo {}two documents are at least {:.0}% similar.",
+            other, threshold
         );
         hint("Try a lower percentage.");
     } else {
+        if !found.same_text.is_empty() {
+            println!("\n{}", bold("Similar documents"));
+        }
         println!();
-        for pair in pairs.iter().take(PAIRS_SHOWN) {
+        for pair in found.pairs.iter().take(PAIRS_SHOWN) {
             print_pair(root, pair);
         }
-        if pairs.len() > PAIRS_SHOWN {
+        if found.pairs.len() > PAIRS_SHOWN {
             hint(&format!(
                 "…and {} more. Raise the percentage to see only the closest ones.",
-                plural(pairs.len() - PAIRS_SHOWN, "pair", "pairs")
+                plural(found.pairs.len() - PAIRS_SHOWN, "pair", "pairs")
             ));
         }
-        println!(
-            "\n{} among {} compared",
-            bold(&plural(pairs.len(), "similar pair", "similar pairs")),
-            plural(read.count(), "document", "documents")
-        );
     }
+
+    let mut summary = Vec::new();
+    if !found.same_text.is_empty() {
+        summary.push(plural(
+            found.same_text.len(),
+            "group with the same text",
+            "groups with the same text",
+        ));
+    }
+    summary.push(plural(found.pairs.len(), "similar pair", "similar pairs"));
+    println!(
+        "\n{} among {} compared",
+        bold(&summary.join(" · ")),
+        plural(read.count(), "document", "documents")
+    );
     print_documents_left_out(read.unreadable, read.too_big);
     println!();
 }
 
-/// One pair: its score with a bar and what they share, then both paths.
+/// One pair: its score with a bar and what they share, then both paths,
+/// each with how many more files have its same text.
 fn print_pair(root: &Path, pair: &SimilarPair) {
     println!(
         "{}  {}  {}",
@@ -180,6 +210,15 @@ fn print_pair(root: &Path, pair: &SimilarPair) {
             pair.shared_bigram_count
         ))
     );
-    println!("        {}", relative(&pair.first.path, root));
-    println!("        {}", relative(&pair.second.path, root));
+    for (file, copies) in [
+        (&pair.first, pair.first_copies),
+        (&pair.second, pair.second_copies),
+    ] {
+        let note = if copies == 0 {
+            String::new()
+        } else {
+            dim(&format!("  (+{} with the same text)", copies))
+        };
+        println!("        {}{}", relative(&file.path, root), note);
+    }
 }
