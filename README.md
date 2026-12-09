@@ -89,12 +89,14 @@ oxide_clean ~/Downloads --organize words --apply   # sort by words in the name (
 oxide_clean ~/Downloads --undo               # put back what --organize --apply moved
 oxide_clean ~/Documents --similar thesis.pdf --threshold 50
 oxide_clean ~/Documents --similar-pairs      # every pair of similar documents (e.g. versions of a CV)
+oxide_clean ~/Documents --similar-pairs --trash   # ...and choose copies with the same text to move
 oxide_clean --help
 ```
 
 - `--dupes` on its own never deletes anything.
 - `--old [DAYS]` only lists; it never moves or changes anything. See [How forgotten files are found](#how-forgotten-files-are-found).
 - `--artifacts [DAYS]` only lists too; `--all` adds the projects in use, and `--trash` moves the ones you choose. See [How build folders are found](#how-build-folders-are-found).
+- `--similar-pairs` only lists; `--trash` moves the files with the same text as another that you choose, one always staying.
 - `--screenshots [DAYS]` only lists; `--trash` moves the ones you choose. See [How screenshots are found](#how-screenshots-are-found).
 - `--organize year|size|type|words` only shows the plan; `--apply` moves, and `--undo` puts files back. See [How files are organized](#how-files-are-organized).
 - `--keep-in <FOLDER>` keeps, in each group, every copy inside that folder instead of the oldest, so nothing inside it is ever moved (groups without a copy there keep the oldest). If the folder doesn't exist or holds no copy at all, the run stops with an error and nothing is moved, so a typo can't make `--trash --yes` remove the copies you meant to keep.
@@ -156,7 +158,7 @@ After the first action, the menu shrinks to a two-line reminder; type `?` to see
 
 ## How the similarity engine works
 
-Option **[7]** compares one document with the others (`--similar FILE`), or every document with every other to list the pairs of similar ones (`--similar-pairs`), such as versions of the same CV saved under different names. `--similar-pairs` first groups the files with the same text (copies, or the same document saved as PDF and Word) and lists each group once, then compares one file per group, so copies don't multiply the pairs. Every file shows when it was last modified, and the newest of a pair or group is marked (`newer`, with `--similar`, when a match is newer than your document); files sharing the latest date aren't marked, since there's no telling them apart. When nearly all of one document (95% of its phrases, weighted) is inside another that has at least a tenth more, they're marked `shorter version` and `longer version` and listed whatever the threshold, since half of a document only scores about 50%. An edit isn't a version: rewriting 5% of a text leaves about 95% both ways, which is why the longer one must have clearly more. Both use a **Composite Score**:
+Option **[7]** compares one document with the others (`--similar FILE`), or every document with every other to list the pairs of similar ones (`--similar-pairs`), such as versions of the same CV saved under different names. `--similar-pairs` first groups the files with the same text (copies, or the same document saved as PDF and Word) and lists each group once, then compares one file per group, so copies don't multiply the pairs. Every file shows when it was last modified, and the newest of a pair or group is marked (`newer`, with `--similar`, when a match is newer than your document); files sharing the latest date aren't marked, since there's no telling them apart. When nearly all of one document (95% of its phrases, weighted) is inside another that has at least a tenth more, they're marked `shorter version` and `longer version` and listed whatever the threshold, since half of a document only scores about 50%. An edit isn't a version: rewriting 5% of a text leaves about 95% both ways, which is why the longer one must have clearly more. With `--trash` (or from the menu) you can then move files of a same-text group to the Trash, choosing them by number: each group must keep at least one, and right before each move the file and the one kept are read again and must still have the same text, or nothing moves. It never runs without asking (`--yes` is refused), since only you know whether the PDF or the Word copy is the one to keep. Both use a **Composite Score**:
 
 | Weight | Metric | What it measures |
 |--------|--------|-----------------|

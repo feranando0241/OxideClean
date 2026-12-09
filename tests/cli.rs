@@ -694,6 +694,31 @@ fn similar_pairs_lists_each_related_pair_once() {
 }
 
 #[test]
+fn similar_pairs_groups_same_text_and_trash_needs_a_terminal() {
+    let dir = fixture("similar_pairs_trash");
+    // The report again, saved as Markdown: the same text in another format
+    fs::copy(dir.join("Docs/report.txt"), dir.join("report-copy.md")).unwrap();
+
+    let listed = run(&[path_str(&dir), "--similar-pairs"], "");
+    let refused = run(&[path_str(&dir), "--similar-pairs", "--trash"], "1\n");
+    let both_exist = dir.join("Docs/report.txt").exists() && dir.join("report-copy.md").exists();
+    fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(listed.status.code(), Some(0), "stderr: {}", stderr(&listed));
+    let text = stdout(&listed);
+    assert!(text.contains("Same text in several files"), "{}", text);
+    assert!(text.contains("1 group with the same text"), "{}", text);
+    assert!(text.contains("Add --trash"), "{}", text);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        stderr(&refused).contains("Nothing was moved"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(both_exist, "without a terminal nothing may be trashed");
+}
+
+#[test]
 fn interactive_similarity_can_list_pairs() {
     let dir = fixture("interactive_pairs");
     // 7: similar documents, 2: every pair, Enter: recommended percentage

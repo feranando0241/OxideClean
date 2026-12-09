@@ -187,7 +187,9 @@ pub fn run_action(root: &Path, action: Action, options: &RunOptions) -> Result<(
             let target = similar::locate_base_file(root, &file)?;
             show_similar_documents(root, &target, &files, threshold)?;
         }
-        Action::SimilarPairs { threshold } => show_similar_pairs(root, &files, threshold),
+        Action::SimilarPairs { threshold, trash } => {
+            show_similar_pairs(root, &files, threshold, trash)?
+        }
         Action::Screenshots {
             days,
             trash,

@@ -22,6 +22,8 @@
 //! Two ways to use it: one document against the others
 //! (`find_similar_documents`), or every document against every other
 //! (`read_documents`, then `ReadDocuments::similar_pairs`, in `pairs`).
+//! Files with the same text as another can then be moved to the Trash,
+//! always keeping one (`trash`).
 
 use crate::core::Progress;
 use crate::core::docx::docx_text;
@@ -40,8 +42,12 @@ use std::thread;
 
 mod pairs;
 mod terms;
+mod trash;
 pub use pairs::{SimilarPair, SimilarPairs};
 use terms::{Terms, jaccard, overlap, term_weights, weighted_jaccard};
+pub use trash::{
+    SameTextMove, SameTextSkip, SameTextTrashReport, plan_same_text_moves, trash_same_text,
+};
 
 /// Minimum similarity shown when the user doesn't choose one.
 pub const DEFAULT_THRESHOLD: f64 = 30.0;

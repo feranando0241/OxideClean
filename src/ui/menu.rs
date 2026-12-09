@@ -319,7 +319,9 @@ fn run_similarity_steps(root: &Path, files: &[FileInfo]) {
     prompt();
     if read_line_from_user() == "2" {
         let threshold = ask_threshold("How similar should the pairs be?");
-        app::show_similar_pairs(root, files, threshold);
+        if let Err(err) = app::show_similar_pairs(root, files, threshold, true) {
+            error(&err.to_string());
+        }
         return;
     }
 

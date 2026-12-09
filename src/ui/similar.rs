@@ -4,12 +4,15 @@
 use crate::core::files::newest;
 use crate::core::models::FileInfo;
 use crate::core::similarity::{
-    Inside, MAX_DOCUMENT_BYTES, RELATED, ReadDocuments, SimilarDocuments, SimilarPair,
-    SimilarPairs, SimilarityMatch, VERY_SIMILAR,
+    Inside, MAX_DOCUMENT_BYTES, RELATED, ReadDocuments, SameTextMove, SameTextSkip,
+    SameTextTrashReport, SimilarDocuments, SimilarPair, SimilarPairs, SimilarityMatch,
+    VERY_SIMILAR, plan_same_text_moves,
 };
+use crate::ui::input::{pick, read_line_from_user};
+use crate::ui::report::{print_trash_outcome, system_refused};
 use crate::ui::style::{
-    bar, bold, dim, folder_of, format_age, format_size, green, header, hint, plural, relative,
-    truncate, yellow,
+    bar, bold, dim, error, folder_of, format_age, format_size, green, header, hint, plural, prompt,
+    relative, truncate, yellow,
 };
 use std::path::Path;
 use std::time::SystemTime;
@@ -152,6 +155,7 @@ pub fn print_similar_pairs(
     read: &ReadDocuments,
     found: &SimilarPairs,
     threshold: f64,
+    listing_only: bool,
 ) {
     header("Similar documents in this folder");
     hint(&format!(
@@ -212,7 +216,72 @@ pub fn print_similar_pairs(
         plural(read.count(), "document", "documents")
     );
     print_documents_left_out(read.unreadable, read.too_big);
+    if listing_only && !found.same_text.is_empty() {
+        hint("Nothing was moved or changed. Add --trash to choose copies to move to the Trash.");
+    }
     println!();
+}
+
+/// Asks which files with the same text as another to move to the Trash,
+/// numbering every file of `groups`. Returns the moves, each with the file
+/// of its group that stays, or `None` to leave everything as it is. Refuses
+/// a choice that would take every file of a group.
+pub fn choose_same_text_moves(root: &Path, groups: &[Vec<FileInfo>]) -> Option<Vec<SameTextMove>> {
+    let files: Vec<FileInfo> = groups.iter().flatten().cloned().collect();
+    println!("\n{}", bold("Move copies to the Trash?"));
+    hint("Each group keeps at least one file, so its text is never lost.");
+    let mut number = 0;
+    for (index, group) in groups.iter().enumerate() {
+        println!("\n  Group {}", index + 1);
+        for file in group {
+            number += 1;
+            println!(
+                "  {:>3}  {}{}",
+                number,
+                relative(&file.path, root),
+                dim(&format!(
+                    " · {} · {}",
+                    format_size(file.size_bytes),
+                    modified_ago(file)
+                ))
+            );
+        }
+    }
+    loop {
+        println!("\n{}", bold("What would you like to do?"));
+        println!("  • Type numbers  to move those files (e.g. 2,4)");
+        println!("  • Press Enter   to leave everything as it is");
+        hint("  They can be restored from the Trash. Space comes back when you empty it.");
+        prompt();
+
+        let answer = read_line_from_user();
+        if answer.is_empty() {
+            return None;
+        }
+        match pick(&answer, &files).map(|chosen| plan_same_text_moves(groups, &chosen)) {
+            Ok(Ok(moves)) => return Some(moves),
+            Ok(Err(group)) => error(&format!(
+                "That would move every file of group {}: keep at least one.",
+                group + 1
+            )),
+            Err(message) => error(&format!("{} Or press Enter to leave them.", message)),
+        }
+    }
+}
+
+/// Displays what happened when moving files with the same text as another.
+pub fn print_same_text_trash_report(root: &Path, report: &SameTextTrashReport) {
+    print_trash_outcome(root, report, "file", "files", |skip| match skip {
+        SameTextSkip::KeptChanged(kept) => format!(
+            "{} changed since the list was made, so it may not hold this text any more",
+            relative(kept, root)
+        ),
+        SameTextSkip::ChangedSinceScan => "it changed since the list was made".to_string(),
+        SameTextSkip::NoLongerSameText => {
+            "read again, its text no longer matches the file kept".to_string()
+        }
+        SameTextSkip::CouldNotMove(message) => system_refused(message),
+    });
 }
 
 /// One pair: its score with a bar and what they share, then both paths,
