@@ -12,15 +12,19 @@ pub const DEFAULT_TOP: usize = 10;
 
 /// Extensions treated as documents for the similarity comparison.
 const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "pdf", "txt", "md", "rs", "json", "csv", "py", "js", "c", "cpp",
+    "pdf", "docx", "txt", "md", "rs", "json", "csv", "py", "js", "c", "cpp",
 ];
 
-/// True if the file is a document whose text can be compared (PDF, text, code).
+/// True if the file is a document whose text can be compared (PDF, Word, text,
+/// code). Office's lock files (`~$name.docx`, left next to an open document)
+/// share the extension but aren't documents.
 pub fn is_document(file: &FileInfo) -> bool {
     // `FileInfo` extensions are already lowercase
-    file.extension
-        .as_deref()
-        .is_some_and(|ext| DOCUMENT_EXTENSIONS.contains(&ext))
+    !file.name().starts_with("~$")
+        && file
+            .extension
+            .as_deref()
+            .is_some_and(|ext| DOCUMENT_EXTENSIONS.contains(&ext))
 }
 
 /// Total size and number of files of some group of files.

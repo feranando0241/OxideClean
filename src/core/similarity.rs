@@ -20,6 +20,7 @@
 //! two documents are in **real content**, not just isolated words.
 
 use crate::core::Progress;
+use crate::core::docx::docx_text;
 use crate::core::duplicates::hashing::hash_threads;
 use crate::core::files::is_document;
 use crate::core::models::FileInfo;
@@ -98,14 +99,15 @@ pub struct SimilarDocuments {
 /// Extracts text content from a file based on its type.
 ///
 /// - **PDF**: uses the `pdf-extract` crate to parse internal content.
+/// - **Word (.docx)**: the body text, see `core::docx`.
 /// - **Any other text format** (txt, md, rs, json, etc.): direct read.
 ///
 /// Returns `None` if the file cannot be read.
 pub fn extract_text_from_file(file: &FileInfo) -> Option<String> {
-    if file.extension_or("") == "pdf" {
-        read_pdf(&file.path)
-    } else {
-        fs::read_to_string(&file.path).ok()
+    match file.extension_or("") {
+        "pdf" => read_pdf(&file.path),
+        "docx" => docx_text(&file.path),
+        _ => fs::read_to_string(&file.path).ok(),
     }
 }
 

@@ -3167,6 +3167,7 @@ name = "oxide_clean"
 version = "0.1.0"
 dependencies = [
  "dioxus",
+ "flate2",
  "libc",
  "pdf-extract",
  "sha2 0.11.1",

@@ -383,8 +383,13 @@ fn print_documents_left_out(found: &SimilarDocuments) {
     println!();
     if found.unreadable > 0 {
         hint(&format!(
-            "{} had no text to read (blank, damaged, or scanned PDFs) and weren't compared.",
-            plural(found.unreadable, "document", "documents")
+            "{} no text to read (blank, damaged, or scanned PDFs), so {} compared.",
+            plural(found.unreadable, "document had", "documents had"),
+            if found.unreadable == 1 {
+                "it wasn't"
+            } else {
+                "they weren't"
+            }
         ));
     }
     if found.too_big > 0 {

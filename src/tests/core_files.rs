@@ -22,6 +22,9 @@ fn test_queries() {
 
     assert_eq!(filter_by_extension(&files, ".pdf").len(), 2);
     assert!(is_document(&files[0]) && !is_document(&files[2]));
+    let docx = |name: &str| FileInfo::from_path(PathBuf::from(name), 1);
+    assert!(is_document(&docx("/cv/resume.docx")));
+    assert!(!is_document(&docx("/cv/~$resume.docx")), "Office lock file");
 
     let same_name = find_same_name_files(&files);
     assert_eq!(same_name.len(), 1);
