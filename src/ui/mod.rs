@@ -7,6 +7,7 @@
 //! - `artifacts` the build folders screens: list, choosing, results
 //! - `screenshots` the screenshots screens: list, choosing, results
 //! - `organize` the plan and report for organizing files into folders
+//! - `similar` the similar documents screens: one against the others, and pairs
 //! - `menu`    start screen and action menu
 //! - `browser` folder browser
 //! - `picker`  paginated document picker
@@ -22,4 +23,5 @@ pub mod picker;
 pub mod progress;
 pub mod report;
 pub mod screenshots;
+pub mod similar;
 pub mod style;

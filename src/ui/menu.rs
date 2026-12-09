@@ -294,14 +294,32 @@ fn days_from(answer: &str, default: u64) -> Option<u64> {
     n
 }
 
-/// Guides the user through the similarity comparison: pick a document,
-/// pick how similar the matches must be, then show the results.
+/// Guides the user through the similarity comparison: one document against
+/// the others (pick it, then how similar the matches must be), or every pair
+/// in the folder (only how similar), then shows the results.
 fn run_similarity_steps(root: &Path, files: &[FileInfo]) {
     let documents: Vec<&FileInfo> = files.iter().filter(|f| is_document(f)).collect();
 
     if documents.len() < 2 {
         println!("\nThis folder needs at least 2 documents to compare.");
-        hint("Supported: PDF, TXT, MD, JSON, CSV and code files (rs, py, js, c, cpp).\n");
+        hint(
+            "Supported: PDF, Word (docx), TXT, MD, JSON, CSV and code files (rs, py, js, c, cpp).\n",
+        );
+        return;
+    }
+
+    header("What do you want to compare?");
+    println!("    1  One document with the others");
+    println!("    2  Every document with every other, to find pairs");
+    println!(
+        "       {}",
+        dim("e.g. versions of the same CV under other names")
+    );
+    hint("  Press Enter for 1.");
+    prompt();
+    if read_line_from_user() == "2" {
+        let threshold = ask_threshold("How similar should the pairs be?");
+        app::show_similar_pairs(root, files, threshold);
         return;
     }
 
@@ -311,7 +329,7 @@ fn run_similarity_steps(root: &Path, files: &[FileInfo]) {
     let Some(selected) = select_file_paginated(root, &documents) else {
         return;
     };
-    let threshold = ask_threshold();
+    let threshold = ask_threshold("Step 2 of 2 · How similar should the matches be?");
 
     hint(&format!(
         "\nComparing '{}' with the other documents …",
@@ -323,13 +341,13 @@ fn run_similarity_steps(root: &Path, files: &[FileInfo]) {
     }
 }
 
-/// Step 2 of the comparison: how similar the matches must be, as a
-/// percentage. Enter takes the default.
-fn ask_threshold() -> f64 {
+/// How similar the matches must be, as a percentage, under the header
+/// `title`. Enter takes the default.
+fn ask_threshold(title: &str) -> f64 {
     /// The "anything related" option: looser than the default.
     const LOOSE_THRESHOLD: f64 = 15.0;
 
-    header("Step 2 of 2 · How similar should the matches be?");
+    header(title);
     println!(
         "    1  Similar or closer ({:.0}% or more)   {}",
         DEFAULT_THRESHOLD,

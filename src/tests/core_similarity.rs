@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// `Weights` with every term once.
-fn once(terms: &[&str]) -> Weights {
-    term_weights(terms.iter().map(|t| t.to_string()).collect())
+/// `Terms` with every term once.
+fn once(terms: &[&str]) -> Terms {
+    term_weights(terms.iter().map(|t| t.to_string()).collect()).into()
 }
 
 #[test]
@@ -172,4 +172,53 @@ fn a_damaged_pdf_counts_as_unreadable_without_crashing() {
     let found = find_similar_documents(&base, &pdfs, 0.0, &no_progress).unwrap();
 
     assert_eq!(found.unreadable, 8);
+}
+
+#[test]
+fn pairs_are_found_once_most_similar_first_and_unreadable_counted() {
+    let dir = temp_dir("similarity_pairs");
+    let cv = "ingeniero software rust sistemas embebidos sensores arduino";
+    let files = vec![
+        doc(&dir, "cv-2024.txt", cv),
+        doc(&dir, "cv-2025.md", &format!("{cv} ciberseguridad")),
+        doc(&dir, "cv-copy.txt", cv),
+        doc(
+            &dir,
+            "recipe.txt",
+            "receta tradicional paella valenciana mariscos",
+        ),
+        doc(&dir, "blank.txt", "  "),
+        doc(&dir, "photo.jpg", cv),
+    ];
+
+    let read = read_documents(&files, &no_progress);
+    let pairs = read.similar_pairs(50.0, &no_progress);
+
+    assert_eq!(read.count(), 4, "the blank file and the image are not read");
+    assert_eq!(read.unreadable, 1);
+    let names: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|p| (p.first.name(), p.second.name()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("cv-2024.txt", "cv-copy.txt"),
+            ("cv-2024.txt", "cv-2025.md"),
+            ("cv-2025.md", "cv-copy.txt"),
+        ],
+        "each pair once, first by path, the identical one on top"
+    );
+    assert!(pairs[0].similarity_percentage >= 99.95);
+    assert!(pairs[1].similarity_percentage < 99.95);
+}
+
+#[test]
+fn pairs_of_fewer_than_two_documents_are_none() {
+    let dir = temp_dir("similarity_pairs_one");
+    let read = read_documents(
+        &[doc(&dir, "only.txt", "documento solitario")],
+        &no_progress,
+    );
+    assert!(read.similar_pairs(0.0, &no_progress).is_empty());
 }

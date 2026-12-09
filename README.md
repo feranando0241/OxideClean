@@ -88,6 +88,7 @@ oxide_clean ~/Downloads --organize type      # plan sorting the loose files by t
 oxide_clean ~/Downloads --organize words --apply   # sort by words in the name (asks first)
 oxide_clean ~/Downloads --undo               # put back what --organize --apply moved
 oxide_clean ~/Documents --similar thesis.pdf --threshold 50
+oxide_clean ~/Documents --similar-pairs      # every pair of similar documents (e.g. versions of a CV)
 oxide_clean --help
 ```
 
@@ -155,7 +156,7 @@ After the first action, the menu shrinks to a two-line reminder; type `?` to see
 
 ## How the similarity engine works
 
-Option **[7]** compares documents using a **Composite Score**:
+Option **[7]** compares one document with the others (`--similar FILE`), or every document with every other to list the pairs of similar ones (`--similar-pairs`), such as versions of the same CV saved under different names. Both use a **Composite Score**:
 
 | Weight | Metric | What it measures |
 |--------|--------|-----------------|
@@ -165,7 +166,7 @@ Option **[7]** compares documents using a **Composite Score**:
 
 **Supported file types:** PDF, Word (DOCX), TXT, MD, JSON, CSV, RS, PY, JS, C, CPP. From a Word document only the body is read (not headers, footers or comments); Word's `~$` lock files are ignored.
 
-A word weighs `1 + ln(times it appears)`, so the words a document keeps coming back to count more, without one repeated word taking over. The score only depends on the two documents compared, never on what else is in the folder. Common words in English and Spanish (with or without accents) are ignored. Documents are read on up to 4 threads; files over 50 MB are skipped, and the results say how many documents were skipped or had no text to read (blank, damaged or scanned PDFs).
+A word weighs `1 + ln(times it appears)`, so the words a document keeps coming back to count more, without one repeated word taking over. The score only depends on the two documents compared, never on what else is in the folder. Common words in English and Spanish (with or without accents) are ignored. Documents are read on up to 4 threads, and `--similar-pairs` compares on up to 4 threads too: about 2 s for 1,000 documents of 800 words and 7 s for 2,000 on an Apple A18 Pro (the time grows with the square of the number of documents). Files over 50 MB are skipped, and the results say how many documents were skipped or had no text to read (blank, damaged or scanned PDFs).
 
 **Threshold guide:**
 
@@ -322,10 +323,14 @@ src/
 │   │   └── log.rs        — The move log and undoing from it
 │   ├── duplicates/    — Everything about identical files
 │   │   ├── mod.rs        — Finding them (size → prefix → full hash)
-│   │   ├── hashing.rs    — Full and 4 KB prefix SHA-256, parallel hashing (private to duplicates/)
+│   │   ├── hashing.rs    — Full and 4 KB prefix SHA-256, parallel hashing (its thread count is shared with similarity/)
 │   │   ├── hash_cache.rs — Hashes saved between runs
 │   │   └── trash.rs      — Moving extra copies to the Trash, re-verified from disk
-│   └── similarity.rs  — Document similarity engine (Jaccard + bigrams)
+│   ├── similarity/    — Comparing documents by content
+│   │   ├── mod.rs        — Reading documents, the composite score, one against the others
+│   │   ├── terms.rs      — Weighted terms and the weighted Jaccard score
+│   │   └── pairs.rs      — Every document against every other
+│   └── docx.rs        — The text of a Word document, for similarity/
 ├── ui/                — Everything printed or typed
 │   ├── style.rs       — Colors, titles, prompts, text helpers
 │   ├── report.rs      — Result screens, and the report shared by moves to the Trash
@@ -333,6 +338,7 @@ src/
 │   ├── artifacts.rs   — The build folders screens: list, choosing, results
 │   ├── organize.rs    — The organize plan, questions and results
 │   ├── screenshots.rs — The screenshots screens: list, choosing, results
+│   ├── similar.rs     — The similar documents screens: one against the others, and pairs
 │   ├── input.rs       — Reading lines, paths, yes/no answers and selections
 │   ├── menu.rs        — Start screen and action menu
 │   ├── browser.rs     — Folder browser

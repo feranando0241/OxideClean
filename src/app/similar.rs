@@ -1,12 +1,13 @@
-//! `--similar`: comparing one document with the others by content.
+//! `--similar` and `--similar-pairs`: comparing documents by content, one
+//! against the others or every one against every other.
 
 use super::AppError;
 use crate::core::models::FileInfo;
 use crate::core::paths::in_scan_form;
-use crate::core::similarity::find_similar_documents;
+use crate::core::similarity::{find_similar_documents, read_documents};
 use crate::ui::input::resolve_user_path;
 use crate::ui::progress::with_spinner;
-use crate::ui::report::print_similarity_results;
+use crate::ui::similar::{print_similar_pairs, print_similarity_results};
 use std::fs;
 use std::path::Path;
 
@@ -37,4 +38,16 @@ pub fn show_similar_documents(
     })?;
     print_similarity_results(root, target.name(), &found, threshold);
     Ok(())
+}
+
+/// Compares every document in `files` with every other and prints the pairs
+/// at least `threshold` similar.
+pub fn show_similar_pairs(root: &Path, files: &[FileInfo], threshold: f64) {
+    let read = with_spinner("Reading documents", "documents", |progress| {
+        read_documents(files, progress)
+    });
+    let pairs = with_spinner("Comparing documents", "documents", |progress| {
+        read.similar_pairs(threshold, progress)
+    });
+    print_similar_pairs(root, &read, &pairs, threshold);
 }

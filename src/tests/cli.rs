@@ -55,6 +55,19 @@ fn test_valid_commands() {
             })
         )
     );
+    assert_eq!(
+        parse(". --threshold 80 --similar-pairs"),
+        run(".", Some(Action::SimilarPairs { threshold: 80.0 }))
+    );
+    assert_eq!(
+        parse(". --similar-pairs"),
+        run(
+            ".",
+            Some(Action::SimilarPairs {
+                threshold: DEFAULT_THRESHOLD
+            })
+        )
+    );
 }
 
 #[test]
@@ -102,6 +115,9 @@ fn test_usage_errors() {
         ". --largest --threshold 10",
         ". --similar a.txt --threshold 150",
         ". --similar a.txt --threshold abc",
+        ". --similar-pairs --threshold 101",
+        ". --similar-pairs --similar a.txt",
+        ". --similar-pairs --trash",
         ". --largest --keep-in Photos",
         ". --dupes --keep-in",
         ". --exclude",

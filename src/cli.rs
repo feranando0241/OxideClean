@@ -55,6 +55,9 @@ ACTIONS:
       --yes, -y            ...without asking
     --similar <FILE>       Documents with content similar to FILE
       --threshold <N>      Minimum similarity percentage (default 30)
+    --similar-pairs        Every pair of documents with similar content, such as
+                           versions of the same file saved under other names
+      --threshold <N>      Minimum similarity percentage (default 30)
 
 OPTIONS:
     --exclude <FOLDER>     Leave FOLDER out of the scan (can be repeated)
@@ -98,6 +101,10 @@ pub enum Action {
     },
     Similar {
         file: String,
+        threshold: f64,
+    },
+    /// Every pair of documents at least `threshold` similar.
+    SimilarPairs {
         threshold: f64,
     },
     /// Screenshots older than `days`, optionally moved to the Trash.
@@ -239,6 +246,9 @@ fn action_for<'a, I: Iterator<Item = &'a String>>(
             file: take_value(iter, flag)?,
             threshold: DEFAULT_THRESHOLD,
         },
+        "--similar-pairs" => Action::SimilarPairs {
+            threshold: DEFAULT_THRESHOLD,
+        },
         _ => return Ok(None),
     };
     Ok(Some(action))
@@ -283,7 +293,10 @@ impl Modifiers {
         let is_screenshots = matches!(action, Some(Action::Screenshots { .. }));
         let is_organize = matches!(action, Some(Action::Organize { .. }));
         let is_undo = matches!(action, Some(Action::Undo { .. }));
-        let is_similar = matches!(action, Some(Action::Similar { .. }));
+        let is_similar = matches!(
+            action,
+            Some(Action::Similar { .. } | Action::SimilarPairs { .. })
+        );
 
         let problem = if self.trash && !is_dupes && !is_artifacts && !is_screenshots {
             "--trash can only be used with --dupes, --artifacts or --screenshots"
@@ -298,7 +311,7 @@ impl Modifiers {
         } else if self.all && !is_artifacts {
             "--all can only be used with --artifacts"
         } else if self.threshold.is_some() && !is_similar {
-            "--threshold can only be used with --similar"
+            "--threshold can only be used with --similar or --similar-pairs"
         } else {
             return Ok(());
         };
@@ -323,6 +336,9 @@ impl Modifiers {
             },
             Action::Similar { file, .. } => Action::Similar {
                 file,
+                threshold: threshold.unwrap_or(DEFAULT_THRESHOLD),
+            },
+            Action::SimilarPairs { .. } => Action::SimilarPairs {
                 threshold: threshold.unwrap_or(DEFAULT_THRESHOLD),
             },
             Action::Artifacts { days, .. } => Action::Artifacts {

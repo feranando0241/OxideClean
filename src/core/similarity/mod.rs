@@ -18,6 +18,10 @@
 //!
 //! The final result is a percentage from 0% to 100% reflecting how similar
 //! two documents are in **real content**, not just isolated words.
+//!
+//! Two ways to use it: one document against the others
+//! (`find_similar_documents`), or every document against every other
+//! (`read_documents`, then `ReadDocuments::similar_pairs`, in `pairs`).
 
 use crate::core::Progress;
 use crate::core::docx::docx_text;
@@ -25,7 +29,7 @@ use crate::core::duplicates::hashing::hash_threads;
 use crate::core::files::is_document;
 use crate::core::models::FileInfo;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::panic;
@@ -33,6 +37,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, Once};
 use std::thread;
+
+mod pairs;
+mod terms;
+pub use pairs::SimilarPair;
+use terms::{Terms, term_weights, weighted_jaccard};
 
 /// Minimum similarity shown when the user doesn't choose one.
 pub const DEFAULT_THRESHOLD: f64 = 30.0;
@@ -210,31 +219,12 @@ pub fn create_shingles(words: &[String], n: usize) -> Vec<String> {
     words.windows(n).map(|window| window.join(" ")).collect()
 }
 
-/// How much each term weighs in a document: `1 + ln(times it appears)`.
-///
-/// The logarithm keeps repetition meaningful without letting it take over:
-/// a word used 100 times weighs 5.6, not 100, so one obsessive word can't
-/// sink an otherwise matching document.
-pub type Weights = HashMap<String, f64>;
-
-/// The weight of each distinct term in `terms` (see `Weights`).
-pub fn term_weights(terms: Vec<String>) -> Weights {
-    let mut counts: HashMap<String, u32> = HashMap::new();
-    for term in terms {
-        *counts.entry(term).or_default() += 1;
-    }
-    counts
-        .into_iter()
-        .map(|(term, n)| (term, 1.0 + f64::from(n).ln()))
-        .collect()
-}
-
 /// A document reduced to what the comparison looks at.
 struct Document {
     /// Its meaningful words, weighted by how often they appear.
-    words: Weights,
+    words: Terms,
     /// Its pairs of consecutive words, weighted the same way.
-    bigrams: Weights,
+    bigrams: Terms,
 }
 
 impl Document {
@@ -245,8 +235,8 @@ impl Document {
         let text = extract_text_from_file(file).filter(|text| !text.trim().is_empty())?;
         let words = tokenize_words(&text);
         Some(Document {
-            bigrams: term_weights(create_shingles(&words, 2)),
-            words: term_weights(words),
+            bigrams: term_weights(create_shingles(&words, 2)).into(),
+            words: term_weights(words).into(),
         })
     }
 }
@@ -254,38 +244,6 @@ impl Document {
 // ─────────────────────────────────────────────────────────────
 // SIMILARITY CALCULATION
 // ─────────────────────────────────────────────────────────────
-
-/// Calculates the **weighted Jaccard coefficient** between two documents'
-/// term weights.
-///
-/// Formula: `Σ min(a, b) / Σ max(a, b)` over every term in either document.
-/// With every weight at 1 it is the plain Jaccard coefficient
-/// (`|A ∩ B| / |A ∪ B|`); with real weights, the terms both documents repeat
-/// count for more.
-///
-/// Result: a value between 0.0% (nothing in common) and 100.0% (the same
-/// terms, as often). Also returns the number of terms both share.
-pub fn weighted_jaccard(a: &Weights, b: &Weights) -> (f64, usize) {
-    if a.is_empty() && b.is_empty() {
-        return (100.0, 0);
-    }
-    // Walk the smaller map and look terms up in the bigger one.
-    let (small, big) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let mut min_sum = 0.0;
-    let mut shared = 0;
-    for (term, weight) in small {
-        if let Some(other) = big.get(term) {
-            min_sum += weight.min(*other);
-            shared += 1;
-        }
-    }
-    // Σ max = Σ a + Σ b − Σ min, since min + max = a + b for every term.
-    let max_sum = a.values().sum::<f64>() + b.values().sum::<f64>() - min_sum;
-    if max_sum <= 0.0 {
-        return (0.0, shared);
-    }
-    ((min_sum / max_sum * 100.0).min(100.0), shared)
-}
 
 /// Calculates the **Composite Similarity Score** between two already-processed
 /// documents (represented by their weighted words and bigrams).
@@ -306,8 +264,8 @@ fn calculate_composite_score(a: &Document, b: &Document) -> (f64, usize, usize) 
     // Length penalty: if one document is much longer than the other,
     // slightly reduce the score. Computed as the ratio of the shorter
     // to the longer document (result between 0.0 and 1.0).
-    let len_a = a.words.len() as f64;
-    let len_b = b.words.len() as f64;
+    let len_a = a.words.count() as f64;
+    let len_b = b.words.count() as f64;
     let length_ratio = if len_a == 0.0 || len_b == 0.0 {
         0.0
     } else {
@@ -325,12 +283,73 @@ fn calculate_composite_score(a: &Document, b: &Document) -> (f64, usize, usize) 
 // MAIN COMPARISON FUNCTION
 // ─────────────────────────────────────────────────────────────
 
+/// The documents among some files, read and ready to compare, and how many
+/// couldn't be.
+pub struct ReadDocuments {
+    /// Each document with its file, sorted by path.
+    documents: Vec<(FileInfo, Document)>,
+    /// Documents with no text to read: blank, damaged, or scanned PDFs.
+    pub unreadable: usize,
+    /// Documents skipped for being over `MAX_DOCUMENT_BYTES`.
+    pub too_big: usize,
+}
+
+impl ReadDocuments {
+    /// How many documents were read.
+    pub fn count(&self) -> usize {
+        self.documents.len()
+    }
+}
+
+/// Reads the documents among `files` (text, PDF or Word, see `is_document`)
+/// on a few threads. Those over `MAX_DOCUMENT_BYTES` or with no text are
+/// counted instead of kept.
+///
+/// `on_progress` gets `(read, total)` over the documents.
+pub fn read_documents(files: &[FileInfo], on_progress: Progress) -> ReadDocuments {
+    let (too_big, files): (Vec<&FileInfo>, Vec<&FileInfo>) = files
+        .iter()
+        .filter(|f| is_document(f))
+        .partition(|f| f.size_bytes > MAX_DOCUMENT_BYTES);
+
+    let next = AtomicUsize::new(0);
+    let read = AtomicUsize::new(0);
+    let unreadable = AtomicUsize::new(0);
+    let documents = Mutex::new(Vec::with_capacity(files.len()));
+    on_progress(0, files.len());
+
+    // Same thread count as hashing: reading PDFs is CPU-bound in the same way.
+    thread::scope(|scope| {
+        for _ in 0..hash_threads().clamp(1, files.len().max(1)) {
+            scope.spawn(|| {
+                while let Some(&file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    match Document::read(file) {
+                        Some(document) => documents.lock().unwrap().push((file.clone(), document)),
+                        None => {
+                            unreadable.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    on_progress(read.fetch_add(1, Ordering::Relaxed) + 1, files.len());
+                }
+            });
+        }
+    });
+
+    // Sorted by path, so results don't depend on which thread read what.
+    let mut documents = documents.into_inner().unwrap();
+    documents.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
+    ReadDocuments {
+        documents,
+        unreadable: unreadable.into_inner(),
+        too_big: too_big.len(),
+    }
+}
+
 /// Compares a base document against a list of candidates and returns
 /// those that reach the minimum similarity threshold, most similar first.
 ///
-/// Candidates are only text or PDF files (never the base file itself), read
-/// on a few threads. Those over `MAX_DOCUMENT_BYTES` or with no text are
-/// counted in the result instead of compared.
+/// Candidates are the documents among `candidates` other than the base file,
+/// read with `read_documents`.
 ///
 /// Returns an error when the base document has no usable text (empty,
 /// binary, or a scanned PDF).
@@ -343,55 +362,33 @@ pub fn find_similar_documents(
     on_progress: Progress,
 ) -> Result<SimilarDocuments, SimilarityError> {
     let target = Document::read(target_file).ok_or(SimilarityError::NoText)?;
-    if target.words.is_empty() {
+    if target.words.count() == 0 {
         return Err(SimilarityError::NoWords);
     }
 
-    let others: Vec<&FileInfo> = candidates
+    let others: Vec<FileInfo> = candidates
         .iter()
-        .filter(|c| c.path != target_file.path && is_document(c))
+        .filter(|c| c.path != target_file.path)
+        .cloned()
         .collect();
-    let (too_big, others): (Vec<&FileInfo>, Vec<&FileInfo>) = others
+    let read = read_documents(&others, on_progress);
+
+    let mut matches: Vec<SimilarityMatch> = read
+        .documents
         .into_iter()
-        .partition(|c| c.size_bytes > MAX_DOCUMENT_BYTES);
+        .filter_map(|(file, document)| {
+            let (similarity, shared_words, shared_bigrams) =
+                calculate_composite_score(&target, &document);
+            (similarity >= min_threshold_percentage).then_some(SimilarityMatch {
+                candidate_file: file,
+                similarity_percentage: similarity,
+                shared_keyword_count: shared_words,
+                shared_bigram_count: shared_bigrams,
+            })
+        })
+        .collect();
 
-    let next = AtomicUsize::new(0);
-    let read = AtomicUsize::new(0);
-    let unreadable = AtomicUsize::new(0);
-    let matches = Mutex::new(Vec::new());
-    on_progress(0, others.len());
-
-    // Same thread count as hashing: reading PDFs is CPU-bound in the same way.
-    thread::scope(|scope| {
-        for _ in 0..hash_threads().clamp(1, others.len().max(1)) {
-            scope.spawn(|| {
-                while let Some(candidate) = others.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    match Document::read(candidate) {
-                        None => {
-                            unreadable.fetch_add(1, Ordering::Relaxed);
-                        }
-                        Some(document) => {
-                            let (similarity, shared_words, shared_bigrams) =
-                                calculate_composite_score(&target, &document);
-                            if similarity >= min_threshold_percentage {
-                                matches.lock().unwrap().push(SimilarityMatch {
-                                    candidate_file: (*candidate).clone(),
-                                    similarity_percentage: similarity,
-                                    shared_keyword_count: shared_words,
-                                    shared_bigram_count: shared_bigrams,
-                                });
-                            }
-                        }
-                    }
-                    on_progress(read.fetch_add(1, Ordering::Relaxed) + 1, others.len());
-                }
-            });
-        }
-    });
-
-    // Most similar first; equal scores by path, so the order doesn't depend
-    // on which thread finished first.
-    let mut matches = matches.into_inner().unwrap();
+    // Most similar first; equal scores by path.
     matches.sort_by(|a, b| {
         b.similarity_percentage
             .total_cmp(&a.similarity_percentage)
@@ -400,11 +397,11 @@ pub fn find_similar_documents(
 
     Ok(SimilarDocuments {
         matches,
-        unreadable: unreadable.into_inner(),
-        too_big: too_big.len(),
+        unreadable: read.unreadable,
+        too_big: read.too_big,
     })
 }
 
 #[cfg(test)]
-#[path = "../tests/core_similarity.rs"]
+#[path = "../../tests/core_similarity.rs"]
 mod tests;
