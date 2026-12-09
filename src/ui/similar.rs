@@ -4,8 +4,8 @@
 use crate::core::files::newest;
 use crate::core::models::FileInfo;
 use crate::core::similarity::{
-    MAX_DOCUMENT_BYTES, RELATED, ReadDocuments, SimilarDocuments, SimilarPair, SimilarPairs,
-    SimilarityMatch, VERY_SIMILAR,
+    Inside, MAX_DOCUMENT_BYTES, RELATED, ReadDocuments, SimilarDocuments, SimilarPair,
+    SimilarPairs, SimilarityMatch, VERY_SIMILAR,
 };
 use crate::ui::style::{
     bar, bold, dim, folder_of, format_age, format_size, green, header, hint, plural, relative,
@@ -111,11 +111,18 @@ fn print_documents_left_out(unreadable: usize, too_big: usize) {
 /// Marked "newer" when it was modified after `target`, the document they
 /// are compared with.
 fn print_similarity_match(root: &Path, target: &FileInfo, m: &SimilarityMatch) {
+    // "first" is the base document, "second" this match
+    let version = match m.inside {
+        Inside::FirstInSecond => format!("  {}", yellow("longer version of yours")),
+        Inside::SecondInFirst => format!("  {}", yellow("shorter version of yours")),
+        Inside::Neither => String::new(),
+    };
     println!(
-        "{}  {}  {}",
+        "{}  {}  {}{}",
         score_cell(m.similarity_percentage),
         bar(m.similarity_percentage, 100.0, 20),
-        truncate(m.candidate_file.name(), NAME_W)
+        truncate(m.candidate_file.name(), NAME_W),
+        version
     );
     let shared = shared_text(
         m.similarity_percentage,
@@ -221,33 +228,43 @@ fn print_pair(root: &Path, pair: &SimilarPair) {
             pair.shared_bigram_count
         ))
     );
+    let (first, second) = match pair.inside {
+        Inside::FirstInSecond => ("shorter version", "longer version"),
+        Inside::SecondInFirst => ("longer version", "shorter version"),
+        Inside::Neither => ("", ""),
+    };
     print_files(
         root,
         &[&pair.first, &pair.second],
-        &[pair.first_copies, pair.second_copies],
+        &[(pair.first_copies, first), (pair.second_copies, second)],
     );
 }
 
 /// Lists `files` one per line with when each was modified, marking the
-/// newest (if one stands out). `copies[i]` is how many more files have the
-/// same text as `files[i]`; missing entries count as none.
-fn print_files(root: &Path, files: &[&FileInfo], copies: &[usize]) {
+/// newest (if one stands out). `notes[i]` is, for `files[i]`, how many more
+/// files have its same text and a label such as "shorter version"; missing
+/// entries count as none.
+fn print_files(root: &Path, files: &[&FileInfo], notes: &[(usize, &str)]) {
     let newest = newest(files);
     for (i, file) in files.iter().enumerate() {
-        let copies = match copies.get(i) {
-            Some(&n) if n > 0 => format!(" (+{} with the same text)", n),
-            _ => String::new(),
-        };
-        let mark = if newest.is_some_and(|n| std::ptr::eq(n, *file)) {
-            format!("  {}", green("newest"))
+        let (copies, label) = notes.get(i).copied().unwrap_or((0, ""));
+        let copies = if copies > 0 {
+            format!(" (+{} with the same text)", copies)
         } else {
             String::new()
         };
+        let mut marks = String::new();
+        if !label.is_empty() {
+            marks += &format!("  {}", yellow(label));
+        }
+        if newest.is_some_and(|n| std::ptr::eq(n, *file)) {
+            marks += &format!("  {}", green("newest"));
+        }
         println!(
             "        {}{}{}",
             relative(&file.path, root),
             dim(&format!("{} · {}", copies, modified_ago(file))),
-            mark
+            marks
         );
     }
 }

@@ -278,3 +278,98 @@ fn pairs_of_fewer_than_two_documents_are_none() {
     let found = read.similar_pairs(0.0, &no_progress);
     assert!(found.pairs.is_empty() && found.same_text.is_empty());
 }
+
+/// `n` distinct words starting at `from`, prefixed `prefix`: "pal5 pal6 …".
+fn words(prefix: &str, from: usize, n: usize) -> String {
+    (from..from + n)
+        .map(|i| format!("{prefix}{i}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn shortened_and_expanded_versions_are_listed_whatever_the_threshold() {
+    let dir = temp_dir("similarity_inside");
+    let base = words("pal", 0, 100);
+    let files = vec![
+        doc(&dir, "a-base.txt", &base),
+        doc(&dir, "b-half.txt", &words("pal", 0, 50)),
+        doc(
+            &dir,
+            "c-expanded.txt",
+            &format!("{base} {}", words("extra", 0, 60)),
+        ),
+        // 5 words in the middle rewritten: an edit, not a version inside
+        doc(
+            &dir,
+            "d-edited.txt",
+            &format!(
+                "{} {} {}",
+                words("pal", 0, 50),
+                words("nuevo", 0, 5),
+                words("pal", 55, 45)
+            ),
+        ),
+        // Inside the base, but too short to tell a version from a few words
+        doc(&dir, "e-note.txt", &words("pal", 0, 6)),
+    ];
+
+    // 99%: only versions get through, however low they score
+    let found = read_documents(&files, &no_progress).similar_pairs(99.0, &no_progress);
+
+    let listed: Vec<(&str, &str, Inside)> = found
+        .pairs
+        .iter()
+        .map(|p| (p.first.name(), p.second.name(), p.inside))
+        .collect();
+    for expected in [
+        ("a-base.txt", "b-half.txt", Inside::SecondInFirst),
+        ("a-base.txt", "c-expanded.txt", Inside::FirstInSecond),
+        ("b-half.txt", "c-expanded.txt", Inside::FirstInSecond),
+        ("b-half.txt", "d-edited.txt", Inside::FirstInSecond),
+    ] {
+        assert!(
+            listed.contains(&expected),
+            "missing {expected:?} in {listed:?}"
+        );
+    }
+    assert!(
+        !listed
+            .iter()
+            .any(|(a, b, _)| *a == "e-note.txt" || *b == "e-note.txt"),
+        "too short to count as a version: {listed:?}"
+    );
+    assert!(
+        listed
+            .iter()
+            .all(|(a, b, _)| !(*a == "a-base.txt" && *b == "d-edited.txt")),
+        "an edit is not a version inside the other: {listed:?}"
+    );
+}
+
+#[test]
+fn with_one_document_the_version_is_described_from_the_base() {
+    let dir = temp_dir("similarity_inside_one");
+    let base = doc(&dir, "base.txt", &words("pal", 0, 100));
+    let longer = doc(
+        &dir,
+        "longer.txt",
+        &format!("{} {}", words("pal", 0, 100), words("extra", 0, 60)),
+    );
+    let shorter = doc(&dir, "shorter.txt", &words("pal", 0, 50));
+
+    let found = find_similar_documents(&base, &[longer, shorter], 99.0, &no_progress).unwrap();
+
+    let inside: Vec<(&str, Inside)> = found
+        .matches
+        .iter()
+        .map(|m| (m.candidate_file.name(), m.inside))
+        .collect();
+    assert_eq!(
+        inside,
+        [
+            ("longer.txt", Inside::FirstInSecond),
+            ("shorter.txt", Inside::SecondInFirst)
+        ]
+    );
+}

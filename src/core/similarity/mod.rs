@@ -41,7 +41,7 @@ use std::thread;
 mod pairs;
 mod terms;
 pub use pairs::{SimilarPair, SimilarPairs};
-use terms::{Terms, term_weights, weighted_jaccard};
+use terms::{Terms, jaccard, overlap, term_weights, weighted_jaccard};
 
 /// Minimum similarity shown when the user doesn't choose one.
 pub const DEFAULT_THRESHOLD: f64 = 30.0;
@@ -49,6 +49,19 @@ pub const DEFAULT_THRESHOLD: f64 = 30.0;
 pub const VERY_SIMILAR: f64 = 70.0;
 /// From this score up (and below `VERY_SIMILAR`), documents count as related.
 pub const RELATED: f64 = 40.0;
+/// Share of a document's phrases (weighted) that must be in another for it
+/// to count as inside it: a shortened version of it, or the other an
+/// expanded one.
+pub const CONTAINED: f64 = 95.0;
+/// For a document to be inside another, the other's share inside it must
+/// stay below this: the longer one has at least a tenth more. Without it, an
+/// edit (5% of a text rewritten leaves about 95% both ways) would read as a
+/// shortened version. Measured on real documents: a copy cut to 90% gave
+/// 100% / 89.5%, a 5% edit 95.2% / 94.5%.
+const CONTAINER_BELOW: f64 = 90.0;
+/// Fewest distinct phrases a document needs to count as inside another, so
+/// a three-word note isn't "inside" every document that uses those words.
+const MIN_CONTAINED_PHRASES: usize = 20;
 /// Candidates bigger than this are skipped: a text file this size is a log or
 /// a dataset, not a document, and reading it whole would only eat memory.
 /// The base file chosen by the user is always read.
@@ -64,6 +77,19 @@ pub struct SimilarityMatch {
     pub shared_keyword_count: usize,
     /// Number of bigrams (word pairs) both documents share.
     pub shared_bigram_count: usize,
+    /// Whether one holds the other; "first" is the base document, "second"
+    /// the candidate.
+    pub inside: Inside,
+}
+
+/// Which of two compared documents holds almost all of the other's
+/// phrases (`CONTAINED` or more): a shortened or an expanded version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Inside {
+    /// Neither, or both: then they are simply very close.
+    Neither,
+    FirstInSecond,
+    SecondInFirst,
 }
 
 /// Why a base document can't be compared.
@@ -259,9 +285,10 @@ impl Document {
 /// Vocabulary-only similarity can be misleading: two documents may share
 /// keywords without being truly similar. Adding bigrams requires words to
 /// appear together, which indicates genuinely shared structure and content.
-fn calculate_composite_score(a: &Document, b: &Document) -> (f64, usize, usize) {
+fn calculate_composite_score(a: &Document, b: &Document) -> Score {
     let (vocab_sim, shared_words) = weighted_jaccard(&a.words, &b.words);
-    let (bigram_sim, shared_bigrams) = weighted_jaccard(&a.bigrams, &b.bigrams);
+    let phrases = overlap(&a.bigrams, &b.bigrams);
+    let (bigram_sim, shared_bigrams) = jaccard(&a.bigrams, &b.bigrams, &phrases);
 
     // Length penalty: if one document is much longer than the other,
     // slightly reduce the score. Computed as the ratio of the shorter
@@ -278,7 +305,44 @@ fn calculate_composite_score(a: &Document, b: &Document) -> (f64, usize, usize) 
     // Final weighted score
     let composite = (vocab_sim * 0.50) + (bigram_sim * 0.40) + (length_penalty_score * 0.10);
 
-    (composite, shared_words, shared_bigrams)
+    // One inside the other: nearly all of its phrases are in the other,
+    // which has clearly more (otherwise they'd just be very close).
+    let is_inside = |doc: &Document, other: &Document| {
+        doc.bigrams.count() >= MIN_CONTAINED_PHRASES
+            && phrases.share_of(&doc.bigrams) >= CONTAINED
+            && phrases.share_of(&other.bigrams) < CONTAINER_BELOW
+    };
+    let inside = if is_inside(a, b) {
+        Inside::FirstInSecond
+    } else if is_inside(b, a) {
+        Inside::SecondInFirst
+    } else {
+        Inside::Neither
+    };
+
+    Score {
+        similarity: composite,
+        shared_words,
+        shared_bigrams,
+        inside,
+    }
+}
+
+/// How two documents compare.
+struct Score {
+    similarity: f64,
+    shared_words: usize,
+    shared_bigrams: usize,
+    inside: Inside,
+}
+
+impl Score {
+    /// True if it should be listed: at or above `threshold`, or one document
+    /// inside the other, which is a version of it however low the score
+    /// (half of a document scores about 50%).
+    fn listed(&self, threshold: f64) -> bool {
+        self.similarity >= threshold || self.inside != Inside::Neither
+    }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -348,7 +412,8 @@ pub fn read_documents(files: &[FileInfo], on_progress: Progress) -> ReadDocument
 }
 
 /// Compares a base document against a list of candidates and returns
-/// those that reach the minimum similarity threshold, most similar first.
+/// those that reach the minimum similarity threshold, or that hold or sit
+/// inside the base document (see `Inside`), most similar first.
 ///
 /// Candidates are the documents among `candidates` other than the base file,
 /// read with `read_documents`.
@@ -379,14 +444,16 @@ pub fn find_similar_documents(
         .documents
         .into_iter()
         .filter_map(|(file, document)| {
-            let (similarity, shared_words, shared_bigrams) =
-                calculate_composite_score(&target, &document);
-            (similarity >= min_threshold_percentage).then_some(SimilarityMatch {
-                candidate_file: file,
-                similarity_percentage: similarity,
-                shared_keyword_count: shared_words,
-                shared_bigram_count: shared_bigrams,
-            })
+            let score = calculate_composite_score(&target, &document);
+            score
+                .listed(min_threshold_percentage)
+                .then_some(SimilarityMatch {
+                    candidate_file: file,
+                    similarity_percentage: score.similarity,
+                    shared_keyword_count: score.shared_words,
+                    shared_bigram_count: score.shared_bigrams,
+                    inside: score.inside,
+                })
         })
         .collect();
 

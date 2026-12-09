@@ -69,21 +69,17 @@ impl Terms {
     }
 }
 
-/// Calculates the **weighted Jaccard coefficient** between two documents'
-/// term weights.
-///
-/// Formula: `Σ min(a, b) / Σ max(a, b)` over every term in either document.
-/// With every weight at 1 it is the plain Jaccard coefficient
-/// (`|A ∩ B| / |A ∪ B|`); with real weights, the terms both documents repeat
-/// count for more.
-///
-/// Result: a value between 0.0% (nothing in common) and 100.0% (the same
-/// terms, as often). Also returns the number of terms both share.
-pub fn weighted_jaccard(a: &Terms, b: &Terms) -> (f64, usize) {
-    if a.sorted.is_empty() && b.sorted.is_empty() {
-        return (100.0, 0);
-    }
-    // Both lists are sorted by hash: walk them together, like a merge.
+/// What two documents' terms have in common: the basis of both the
+/// weighted Jaccard score and of containment.
+pub struct Overlap {
+    /// Σ min(a, b) over every term: the weight both documents share.
+    min_sum: f64,
+    /// How many distinct terms both have.
+    pub shared: usize,
+}
+
+/// Walks both sorted lists together, like a merge, adding up what they share.
+pub fn overlap(a: &Terms, b: &Terms) -> Overlap {
     let (mut i, mut j) = (0, 0);
     let mut min_sum = 0.0;
     let mut shared = 0;
@@ -101,10 +97,47 @@ pub fn weighted_jaccard(a: &Terms, b: &Terms) -> (f64, usize) {
             }
         }
     }
-    // Σ max = Σ a + Σ b − Σ min, since min + max = a + b for every term.
-    let max_sum = a.total + b.total - min_sum;
-    if max_sum <= 0.0 {
-        return (0.0, shared);
+    Overlap { min_sum, shared }
+}
+
+impl Overlap {
+    /// How much of `side`'s weight the other document also has, from 0.0%
+    /// to 100.0%: with `side` the shorter document, 100% means all of it is
+    /// inside the longer one. `side` must be one of the two documents.
+    pub fn share_of(&self, side: &Terms) -> f64 {
+        if side.total <= 0.0 {
+            return 0.0;
+        }
+        (self.min_sum / side.total * 100.0).min(100.0)
     }
-    ((min_sum / max_sum * 100.0).min(100.0), shared)
+}
+
+/// Calculates the **weighted Jaccard coefficient** between two documents'
+/// term weights.
+///
+/// Formula: `Σ min(a, b) / Σ max(a, b)` over every term in either document.
+/// With every weight at 1 it is the plain Jaccard coefficient
+/// (`|A ∩ B| / |A ∪ B|`); with real weights, the terms both documents repeat
+/// count for more.
+///
+/// Result: a value between 0.0% (nothing in common) and 100.0% (the same
+/// terms, as often). Also returns the number of terms both share.
+pub fn weighted_jaccard(a: &Terms, b: &Terms) -> (f64, usize) {
+    jaccard(a, b, &overlap(a, b))
+}
+
+/// `weighted_jaccard` from an `overlap` already worked out.
+pub fn jaccard(a: &Terms, b: &Terms, overlap: &Overlap) -> (f64, usize) {
+    if a.sorted.is_empty() && b.sorted.is_empty() {
+        return (100.0, 0);
+    }
+    // Σ max = Σ a + Σ b − Σ min, since min + max = a + b for every term.
+    let max_sum = a.total + b.total - overlap.min_sum;
+    if max_sum <= 0.0 {
+        return (0.0, overlap.shared);
+    }
+    (
+        (overlap.min_sum / max_sum * 100.0).min(100.0),
+        overlap.shared,
+    )
 }

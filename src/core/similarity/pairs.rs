@@ -2,7 +2,7 @@
 //! folder, such as versions of the same CV saved under different names.
 //! Documents with the same text are grouped first and compared once.
 
-use super::{Document, ReadDocuments, calculate_composite_score};
+use super::{Document, Inside, ReadDocuments, calculate_composite_score};
 use crate::core::Progress;
 use crate::core::duplicates::hashing::hash_threads;
 use crate::core::models::FileInfo;
@@ -30,6 +30,8 @@ pub struct SimilarPair {
     pub shared_keyword_count: usize,
     /// Number of bigrams (word pairs) both documents share.
     pub shared_bigram_count: usize,
+    /// Whether one holds the other (a shortened or expanded version).
+    pub inside: Inside,
 }
 
 /// What comparing every document with every other found.
@@ -45,8 +47,8 @@ pub struct SimilarPairs {
 
 impl ReadDocuments {
     /// Groups the documents with the same text, then finds every pair of
-    /// groups at least `min_threshold_percentage` similar, most similar
-    /// first (equal scores by path).
+    /// groups at least `min_threshold_percentage` similar, or one inside the
+    /// other (see `Inside`), most similar first (equal scores by path).
     ///
     /// Each group is compared with every later one, the rows spread over a
     /// few threads. `on_progress` gets `(done, total)` over the groups whose
@@ -76,9 +78,8 @@ impl ReadDocuments {
                         let mut found = Vec::new();
                         for group_b in &groups[i + 1..] {
                             let (file_b, b) = &self.documents[group_b[0]];
-                            let (similarity, shared_words, shared_bigrams) =
-                                calculate_composite_score(a, b);
-                            if similarity >= min_threshold_percentage {
+                            let score = calculate_composite_score(a, b);
+                            if score.listed(min_threshold_percentage) {
                                 // Groups are ordered by their first path:
                                 // `file_a` sorts first
                                 found.push(SimilarPair {
@@ -86,9 +87,10 @@ impl ReadDocuments {
                                     second: file_b.clone(),
                                     first_copies: group_a.len() - 1,
                                     second_copies: group_b.len() - 1,
-                                    similarity_percentage: similarity,
-                                    shared_keyword_count: shared_words,
-                                    shared_bigram_count: shared_bigrams,
+                                    similarity_percentage: score.similarity,
+                                    shared_keyword_count: score.shared_words,
+                                    shared_bigram_count: score.shared_bigrams,
+                                    inside: score.inside,
                                 });
                             }
                         }
