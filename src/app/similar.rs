@@ -36,7 +36,7 @@ pub fn show_similar_documents(
     let found = with_spinner("Reading documents", "documents", |progress| {
         find_similar_documents(target, files, threshold, progress)
     })?;
-    print_similarity_results(root, target.name(), &found, threshold);
+    print_similarity_results(root, target, &found, threshold);
     Ok(())
 }
 

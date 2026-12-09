@@ -112,3 +112,29 @@ fn test_same_name_groups_with_equal_counts_come_in_name_order() {
         assert_eq!(names, vec!["z.txt", "a.txt", "b.txt", "c.txt"]);
     }
 }
+
+#[test]
+fn newest_is_the_one_modified_last_and_only_if_it_is_alone() {
+    use std::time::{Duration, SystemTime};
+    let at = |name: &str, days_ago: Option<u64>| {
+        let mut f = file(name, 1);
+        f.modified =
+            days_ago.map(|d| SystemTime::UNIX_EPOCH + Duration::from_secs((1000 - d) * 86_400));
+        f
+    };
+    let (old, new, also_new, undated) = (
+        at("old.pdf", Some(30)),
+        at("new.pdf", Some(2)),
+        at("copy.pdf", Some(2)),
+        at("undated.pdf", None),
+    );
+
+    assert_eq!(newest(&[&old, &new]).map(|f| f.name()), Some("new.pdf"));
+    assert_eq!(newest(&[&new, &old]).map(|f| f.name()), Some("new.pdf"));
+    assert!(
+        newest(&[&old, &new, &also_new]).is_none(),
+        "tie at the latest date"
+    );
+    assert!(newest(&[&old, &undated]).is_none(), "a file without a date");
+    assert!(newest(&[]).is_none());
+}

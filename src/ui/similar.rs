@@ -1,14 +1,18 @@
 //! The similar documents screens: one document against the others, and
 //! every pair of similar documents in the folder.
 
+use crate::core::files::newest;
+use crate::core::models::FileInfo;
 use crate::core::similarity::{
     MAX_DOCUMENT_BYTES, RELATED, ReadDocuments, SimilarDocuments, SimilarPair, SimilarPairs,
     SimilarityMatch, VERY_SIMILAR,
 };
 use crate::ui::style::{
-    bar, bold, dim, folder_of, format_size, green, header, hint, plural, relative, truncate, yellow,
+    bar, bold, dim, folder_of, format_age, format_size, green, header, hint, plural, relative,
+    truncate, yellow,
 };
 use std::path::Path;
+use std::time::SystemTime;
 
 /// Max characters shown for a file name.
 const NAME_W: usize = 34;
@@ -18,11 +22,11 @@ const PAIRS_SHOWN: usize = 50;
 /// Displays the results of the content similarity comparison.
 pub fn print_similarity_results(
     root: &Path,
-    target_name: &str,
+    target: &FileInfo,
     found: &SimilarDocuments,
     threshold: f64,
 ) {
-    header(&format!("Documents similar to '{}'", target_name));
+    header(&format!("Documents similar to '{}'", target.name()));
     hint(&format!("Showing matches of {:.0}% or more.", threshold));
     print_legend();
 
@@ -32,7 +36,7 @@ pub fn print_similarity_results(
     } else {
         println!();
         for m in &found.matches {
-            print_similarity_match(root, m);
+            print_similarity_match(root, target, m);
         }
     }
     print_documents_left_out(found.unreadable, found.too_big);
@@ -104,7 +108,9 @@ fn print_documents_left_out(unreadable: usize, too_big: usize) {
 }
 
 /// One match: its score with a bar, then what it shares and where it is.
-fn print_similarity_match(root: &Path, m: &SimilarityMatch) {
+/// Marked "newer" when it was modified after `target`, the document they
+/// are compared with.
+fn print_similarity_match(root: &Path, target: &FileInfo, m: &SimilarityMatch) {
     println!(
         "{}  {}  {}",
         score_cell(m.similarity_percentage),
@@ -116,13 +122,19 @@ fn print_similarity_match(root: &Path, m: &SimilarityMatch) {
         m.shared_keyword_count,
         m.shared_bigram_count,
     );
+    let newer = match (m.candidate_file.modified, target.modified) {
+        (Some(candidate), Some(target)) if candidate > target => format!("  {}", green("newer")),
+        _ => String::new(),
+    };
     println!(
-        "        {}",
+        "        {}{}",
         dim(&format!(
-            "{} · {}",
+            "{} · {} · {}",
             shared,
-            folder_of(&m.candidate_file, root)
-        ))
+            folder_of(&m.candidate_file, root),
+            modified_ago(&m.candidate_file)
+        )),
+        newer
     );
 }
 
@@ -146,9 +158,8 @@ pub fn print_similar_pairs(
         hint("Copies, or the same document saved in another format. Compared once below.");
         for group in &found.same_text {
             println!();
-            for file in group {
-                println!("        {}", relative(&file.path, root));
-            }
+            let files: Vec<&FileInfo> = group.iter().collect();
+            print_files(root, &files, &[]);
         }
     }
 
@@ -210,15 +221,45 @@ fn print_pair(root: &Path, pair: &SimilarPair) {
             pair.shared_bigram_count
         ))
     );
-    for (file, copies) in [
-        (&pair.first, pair.first_copies),
-        (&pair.second, pair.second_copies),
-    ] {
-        let note = if copies == 0 {
-            String::new()
-        } else {
-            dim(&format!("  (+{} with the same text)", copies))
+    print_files(
+        root,
+        &[&pair.first, &pair.second],
+        &[pair.first_copies, pair.second_copies],
+    );
+}
+
+/// Lists `files` one per line with when each was modified, marking the
+/// newest (if one stands out). `copies[i]` is how many more files have the
+/// same text as `files[i]`; missing entries count as none.
+fn print_files(root: &Path, files: &[&FileInfo], copies: &[usize]) {
+    let newest = newest(files);
+    for (i, file) in files.iter().enumerate() {
+        let copies = match copies.get(i) {
+            Some(&n) if n > 0 => format!(" (+{} with the same text)", n),
+            _ => String::new(),
         };
-        println!("        {}{}", relative(&file.path, root), note);
+        let mark = if newest.is_some_and(|n| std::ptr::eq(n, *file)) {
+            format!("  {}", green("newest"))
+        } else {
+            String::new()
+        };
+        println!(
+            "        {}{}{}",
+            relative(&file.path, root),
+            dim(&format!("{} · {}", copies, modified_ago(file))),
+            mark
+        );
+    }
+}
+
+/// When `file` was last modified, as "modified 3 days ago".
+fn modified_ago(file: &FileInfo) -> String {
+    match file
+        .modified
+        .and_then(|m| SystemTime::now().duration_since(m).ok())
+    {
+        Some(age) if age.as_secs() < 86_400 => "modified today".to_string(),
+        Some(age) => format!("modified {} ago", format_age(age)),
+        None => "date unknown".to_string(),
     }
 }

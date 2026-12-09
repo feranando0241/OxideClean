@@ -75,6 +75,17 @@ fn usage_by<K: Hash + Eq + Ord>(
     rows
 }
 
+/// The one file of `files` modified last, or `None` when that can't be told
+/// apart: no files, a file without a date, or two sharing the latest date
+/// (copies that kept the original's date).
+pub fn newest<'a>(files: &[&'a FileInfo]) -> Option<&'a FileInfo> {
+    let dates: Vec<_> = files.iter().map(|f| f.modified).collect::<Option<_>>()?;
+    let latest = *dates.iter().max()?;
+    let mut at_latest = files.iter().zip(&dates).filter(|(_, d)| **d == latest);
+    let (file, _) = at_latest.next()?;
+    at_latest.next().is_none().then_some(*file)
+}
+
 /// The space `files` take up together, in bytes.
 pub fn total_size(files: &[FileInfo]) -> u64 {
     files.iter().map(|f| f.size_bytes).sum()

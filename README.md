@@ -156,7 +156,7 @@ After the first action, the menu shrinks to a two-line reminder; type `?` to see
 
 ## How the similarity engine works
 
-Option **[7]** compares one document with the others (`--similar FILE`), or every document with every other to list the pairs of similar ones (`--similar-pairs`), such as versions of the same CV saved under different names. `--similar-pairs` first groups the files with the same text (copies, or the same document saved as PDF and Word) and lists each group once, then compares one file per group, so copies don't multiply the pairs. Both use a **Composite Score**:
+Option **[7]** compares one document with the others (`--similar FILE`), or every document with every other to list the pairs of similar ones (`--similar-pairs`), such as versions of the same CV saved under different names. `--similar-pairs` first groups the files with the same text (copies, or the same document saved as PDF and Word) and lists each group once, then compares one file per group, so copies don't multiply the pairs. Every file shows when it was last modified, and the newest of a pair or group is marked (`newer`, with `--similar`, when a match is newer than your document); files sharing the latest date aren't marked, since there's no telling them apart. Both use a **Composite Score**:
 
 | Weight | Metric | What it measures |
 |--------|--------|-----------------|
