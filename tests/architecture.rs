@@ -47,11 +47,11 @@ fn find(files: &[PathBuf], patterns: &[&str]) -> Vec<String> {
 fn core_never_depends_on_ui_or_app() {
     let hits = find(
         &rust_files(&src().join("core")),
-        &["crate::ui", "crate::app", "crate::cli"],
+        &["crate::ui", "crate::app", "crate::cli", "crate::gui"],
     );
     assert!(
         hits.is_empty(),
-        "core/ must not import ui, app or cli. Return data from core and show it from ui/ or app.rs:\n{}",
+        "core/ must not import ui, app, cli or gui. Return data from core and show it from ui/ or app.rs:\n{}",
         hits.join("\n")
     );
 }

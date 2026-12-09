@@ -11,6 +11,8 @@
 mod app;
 mod cli;
 mod core;
+#[cfg(feature = "gui")]
+mod gui;
 mod ui;
 
 use std::process::ExitCode;
@@ -22,6 +24,12 @@ use cli::Command;
 /// Exit codes: 0 = ok, 1 = runtime error, 2 = usage error.
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    #[cfg(feature = "gui")]
+    if args == ["--gui"] {
+        gui::launch();
+        return ExitCode::SUCCESS;
+    }
 
     match cli::parse_args(&args) {
         Ok(Command::Interactive) => {

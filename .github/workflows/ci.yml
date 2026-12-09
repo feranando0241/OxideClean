@@ -50,6 +50,12 @@ jobs:
       - name: Lint (warnings are errors)
         run: cargo clippy --all-targets -- -D warnings
 
+      # The desktop window is an optional feature, so nothing else compiles it.
+      # macOS only: Linux would need webkit2gtk installed just for this.
+      - name: Lint the GUI (feature `gui`)
+        if: runner.os == 'macOS'
+        run: cargo clippy --all-targets --features gui -- -D warnings
+
       # Includes tests/architecture.rs: core never imports ui/app or prints,
       # and no source file grows past 500 lines.
       - name: Unit, property, end-to-end and architecture tests
