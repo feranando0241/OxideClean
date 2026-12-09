@@ -159,13 +159,13 @@ Option **[7]** compares documents using a **Composite Score**:
 
 | Weight | Metric | What it measures |
 |--------|--------|-----------------|
-| 50% | Vocabulary (Jaccard) | Shared unique keywords between documents |
-| 40% | Bigrams (Jaccard) | Shared 2-word phrases — indicates shared structure |
+| 50% | Vocabulary (weighted Jaccard) | Shared keywords, counting how often each document uses them |
+| 40% | Bigrams (weighted Jaccard) | Shared 2-word phrases — indicates shared structure |
 | 10% | Length ratio | Penalizes comparing a 10-word file to a 10,000-word file |
 
 **Supported file types:** PDF, TXT, MD, JSON, CSV, RS, PY, JS, C, CPP
 
-Common words in English and Spanish (with or without accents) are ignored. Documents are read on up to 4 threads; files over 50 MB are skipped, and the results say how many documents were skipped or had no text to read (blank, damaged or scanned PDFs).
+A word weighs `1 + ln(times it appears)`, so the words a document keeps coming back to count more, without one repeated word taking over. The score only depends on the two documents compared, never on what else is in the folder. Common words in English and Spanish (with or without accents) are ignored. Documents are read on up to 4 threads; files over 50 MB are skipped, and the results say how many documents were skipped or had no text to read (blank, damaged or scanned PDFs).
 
 **Threshold guide:**
 

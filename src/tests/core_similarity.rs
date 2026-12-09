@@ -2,21 +2,31 @@
 
 use super::*;
 
+/// `Weights` with every term once.
+fn once(terms: &[&str]) -> Weights {
+    term_weights(terms.iter().map(|t| t.to_string()).collect())
+}
+
 #[test]
-fn test_similarity_algorithm() {
-    let mut set1 = HashSet::new();
-    set1.insert("thesis about intelligence".to_string());
-    set1.insert("applied artificial intelligence".to_string());
-    set1.insert("experiment results".to_string());
+fn with_terms_used_once_it_is_plain_jaccard() {
+    let a = once(&["thesis", "intelligence", "results"]);
+    let b = once(&["thesis", "intelligence", "section"]);
 
-    let mut set2 = HashSet::new();
-    set2.insert("thesis about intelligence".to_string());
-    set2.insert("applied artificial intelligence".to_string());
-    set2.insert("another different section".to_string());
+    let (sim, shared) = weighted_jaccard(&a, &b);
 
-    let (sim, count) = calculate_jaccard_similarity(&set1, &set2);
-    assert_eq!(count, 2);
-    assert!(sim >= 50.0, "Should have at least 50% similarity");
+    assert_eq!(shared, 2);
+    assert!(
+        (sim - 50.0).abs() < 1e-9,
+        "2 shared of 4 distinct, got {sim}"
+    );
+}
+
+#[test]
+fn repeated_words_weigh_more_but_logarithmically() {
+    let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+    let w = term_weights(words("grafo grafo grafo nodo"));
+    assert!((w["grafo"] - (1.0 + 3f64.ln())).abs() < 1e-9);
+    assert_eq!(w["nodo"], 1.0);
 }
 
 use crate::core::test_support::{no_progress, temp_dir};
@@ -69,6 +79,34 @@ fn same_text_scores_100_and_unrelated_text_scores_low() {
     );
     assert!(found.matches[0].similarity_percentage >= 99.95);
     assert!(found.matches[1].similarity_percentage < 15.0);
+}
+
+#[test]
+fn the_document_about_the_same_main_topic_ranks_first() {
+    // The base is about graphs, with tomatoes mentioned once. "garden" shares
+    // more distinct words with it (grafos, tomates), so plain Jaccard put it
+    // first; counting repetition puts the one that is also about graphs first.
+    let dir = temp_dir("similarity_repetition");
+    let base = doc(
+        &dir,
+        "base.txt",
+        &format!("{} tomates", "grafos ".repeat(10)),
+    );
+    let graphs = doc(
+        &dir,
+        "graphs.txt",
+        &format!("{} jardín", "grafos ".repeat(10)),
+    );
+    let garden = doc(
+        &dir,
+        "garden.txt",
+        &format!("grafos {} jardín", "tomates ".repeat(10)),
+    );
+
+    let found = find_similar_documents(&base, &[garden, graphs], 0.0, &no_progress).unwrap();
+
+    assert_eq!(found.matches[0].candidate_file.name(), "graphs.txt");
+    assert!(found.matches[0].similarity_percentage > found.matches[1].similarity_percentage + 10.0);
 }
 
 #[test]

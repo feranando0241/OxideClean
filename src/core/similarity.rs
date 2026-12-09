@@ -6,11 +6,12 @@
 //!
 //! 1. **Shared vocabulary (50%)**: How similar the vocabulary is between documents.
 //!    If two papers cover the same topics, their keywords will repeat.
-//!    → Uses Jaccard coefficient over the set of unique words.
+//!    → Uses weighted Jaccard over word counts: a word a document keeps
+//!    coming back to weighs more than one it mentions once.
 //!
 //! 2. **Common phrases (40%)**: Whether the same words also appear consecutively
 //!    in the same order (bigrams = pairs of words).
-//!    → Uses Jaccard coefficient over bigrams (2-word shingles).
+//!    → Uses weighted Jaccard over bigram (2-word shingle) counts.
 //!
 //! 3. **Length ratio (10%)**: Penalizes documents of very different sizes,
 //!    since a 5-word text will always share "similarity" with a 5000-word one.
@@ -23,7 +24,7 @@ use crate::core::duplicates::hashing::hash_threads;
 use crate::core::files::is_document;
 use crate::core::models::FileInfo;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::panic;
@@ -189,35 +190,49 @@ pub fn tokenize_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Generates a set of n-grams (phrases of `n` consecutive words)
-/// from a token list.
+/// Generates the n-grams (phrases of `n` consecutive words) of a token
+/// list, repeats included.
 ///
 /// ### Example (n=2, bigrams):
 /// `["intelligence", "artificial", "applied"]`
-/// → `{"intelligence artificial", "artificial applied"}`
+/// → `["intelligence artificial", "artificial applied"]`
 ///
 /// Bigrams detect not just shared words, but whether they appear
 /// in the same context (adjacent order).
-pub fn create_shingles(words: &[String], n: usize) -> HashSet<String> {
+pub fn create_shingles(words: &[String], n: usize) -> Vec<String> {
     if words.len() < n {
         // Fewer words than the n-gram size: fall back to individual words
-        // so we don't return an empty set.
-        return words.iter().cloned().collect();
+        // so we don't return nothing.
+        return words.to_vec();
     }
+    words.windows(n).map(|window| window.join(" ")).collect()
+}
 
-    let mut shingles = HashSet::new();
-    for window in words.windows(n) {
-        shingles.insert(window.join(" "));
+/// How much each term weighs in a document: `1 + ln(times it appears)`.
+///
+/// The logarithm keeps repetition meaningful without letting it take over:
+/// a word used 100 times weighs 5.6, not 100, so one obsessive word can't
+/// sink an otherwise matching document.
+pub type Weights = HashMap<String, f64>;
+
+/// The weight of each distinct term in `terms` (see `Weights`).
+pub fn term_weights(terms: Vec<String>) -> Weights {
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    for term in terms {
+        *counts.entry(term).or_default() += 1;
     }
-    shingles
+    counts
+        .into_iter()
+        .map(|(term, n)| (term, 1.0 + f64::from(n).ln()))
+        .collect()
 }
 
 /// A document reduced to what the comparison looks at.
 struct Document {
-    /// Its unique meaningful words.
-    words: HashSet<String>,
-    /// Its pairs of consecutive words.
-    bigrams: HashSet<String>,
+    /// Its meaningful words, weighted by how often they appear.
+    words: Weights,
+    /// Its pairs of consecutive words, weighted the same way.
+    bigrams: Weights,
 }
 
 impl Document {
@@ -228,8 +243,8 @@ impl Document {
         let text = extract_text_from_file(file).filter(|text| !text.trim().is_empty())?;
         let words = tokenize_words(&text);
         Some(Document {
-            bigrams: create_shingles(&words, 2),
-            words: words.into_iter().collect(),
+            bigrams: term_weights(create_shingles(&words, 2)),
+            words: term_weights(words),
         })
     }
 }
@@ -238,37 +253,40 @@ impl Document {
 // SIMILARITY CALCULATION
 // ─────────────────────────────────────────────────────────────
 
-/// Calculates the **Jaccard Coefficient** between two sets.
+/// Calculates the **weighted Jaccard coefficient** between two documents'
+/// term weights.
 ///
-/// Formula: `|A ∩ B| / |A ∪ B|`
-/// That is: elements in common / total unique elements.
+/// Formula: `Σ min(a, b) / Σ max(a, b)` over every term in either document.
+/// With every weight at 1 it is the plain Jaccard coefficient
+/// (`|A ∩ B| / |A ∪ B|`); with real weights, the terms both documents repeat
+/// count for more.
 ///
-/// Result: a value between 0.0% (nothing in common) and 100.0% (identical).
-/// Also returns the count of shared elements.
-pub fn calculate_jaccard_similarity(
-    set_a: &HashSet<String>,
-    set_b: &HashSet<String>,
-) -> (f64, usize) {
-    if set_a.is_empty() && set_b.is_empty() {
+/// Result: a value between 0.0% (nothing in common) and 100.0% (the same
+/// terms, as often). Also returns the number of terms both share.
+pub fn weighted_jaccard(a: &Weights, b: &Weights) -> (f64, usize) {
+    if a.is_empty() && b.is_empty() {
         return (100.0, 0);
     }
-    if set_a.is_empty() || set_b.is_empty() {
-        return (0.0, 0);
+    // Walk the smaller map and look terms up in the bigger one.
+    let (small, big) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let mut min_sum = 0.0;
+    let mut shared = 0;
+    for (term, weight) in small {
+        if let Some(other) = big.get(term) {
+            min_sum += weight.min(*other);
+            shared += 1;
+        }
     }
-
-    let intersection_count = set_a.intersection(set_b).count();
-    let union_count = set_a.union(set_b).count();
-
-    if union_count == 0 {
-        return (0.0, 0);
+    // Σ max = Σ a + Σ b − Σ min, since min + max = a + b for every term.
+    let max_sum = a.values().sum::<f64>() + b.values().sum::<f64>() - min_sum;
+    if max_sum <= 0.0 {
+        return (0.0, shared);
     }
-
-    let similarity = (intersection_count as f64 / union_count as f64) * 100.0;
-    (similarity, intersection_count)
+    ((min_sum / max_sum * 100.0).min(100.0), shared)
 }
 
 /// Calculates the **Composite Similarity Score** between two already-processed
-/// documents (represented by their word and bigram sets).
+/// documents (represented by their weighted words and bigrams).
 ///
 /// ### Weighting:
 /// - 50% → Vocabulary similarity (shared unique words)
@@ -280,8 +298,8 @@ pub fn calculate_jaccard_similarity(
 /// keywords without being truly similar. Adding bigrams requires words to
 /// appear together, which indicates genuinely shared structure and content.
 fn calculate_composite_score(a: &Document, b: &Document) -> (f64, usize, usize) {
-    let (vocab_sim, shared_words) = calculate_jaccard_similarity(&a.words, &b.words);
-    let (bigram_sim, shared_bigrams) = calculate_jaccard_similarity(&a.bigrams, &b.bigrams);
+    let (vocab_sim, shared_words) = weighted_jaccard(&a.words, &b.words);
+    let (bigram_sim, shared_bigrams) = weighted_jaccard(&a.bigrams, &b.bigrams);
 
     // Length penalty: if one document is much longer than the other,
     // slightly reduce the score. Computed as the ratio of the shorter
