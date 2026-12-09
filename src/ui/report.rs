@@ -7,7 +7,9 @@ use crate::core::files::{
 };
 use crate::core::models::FileInfo;
 use crate::core::old_files::{ARRIVAL_GRACE_DAYS, ForgottenFile, OldFiles};
-use crate::core::similarity::{RELATED, SimilarityMatch, VERY_SIMILAR};
+use crate::core::similarity::{
+    MAX_DOCUMENT_BYTES, RELATED, SimilarDocuments, SimilarityMatch, VERY_SIMILAR,
+};
 use crate::core::trash::TrashOutcome;
 use crate::ui::style::{
     bar, bold, dim, folder_of, format_age, format_size, green, header, hint, plural, relative,
@@ -346,7 +348,7 @@ fn print_files_left_out(found: &OldFiles) {
 pub fn print_similarity_results(
     root: &Path,
     target_name: &str,
-    matches: &[SimilarityMatch],
+    found: &SimilarDocuments,
     threshold: f64,
 ) {
     header(&format!("Documents similar to '{}'", target_name));
@@ -359,17 +361,40 @@ pub fn print_similarity_results(
         RELATED
     ));
 
-    if matches.is_empty() {
+    if found.matches.is_empty() {
         println!("\nNo document is at least {:.0}% similar.", threshold);
-        hint("Try a lower percentage. Scanned PDFs (images of text) can't be compared.\n");
+        hint("Try a lower percentage.");
+    } else {
+        println!();
+        for m in &found.matches {
+            print_similarity_match(root, m);
+        }
+    }
+    print_documents_left_out(found);
+    println!();
+}
+
+/// The documents that weren't compared, and why, so a missing match can be
+/// explained.
+fn print_documents_left_out(found: &SimilarDocuments) {
+    if found.unreadable == 0 && found.too_big == 0 {
         return;
     }
-
     println!();
-    for m in matches {
-        print_similarity_match(root, m);
+    if found.unreadable > 0 {
+        hint(&format!(
+            "{} had no text to read (blank, damaged, or scanned PDFs) and weren't compared.",
+            plural(found.unreadable, "document", "documents")
+        ));
     }
-    println!();
+    if found.too_big > 0 {
+        hint(&format!(
+            "{} over {} {} skipped.",
+            plural(found.too_big, "document", "documents"),
+            format_size(MAX_DOCUMENT_BYTES),
+            if found.too_big == 1 { "was" } else { "were" }
+        ));
+    }
 }
 
 /// One match: its score with a bar, then what it shares and where it is.
@@ -386,12 +411,22 @@ fn print_similarity_match(root: &Path, m: &SimilarityMatch) {
         bar(m.similarity_percentage, 100.0, 20),
         truncate(m.candidate_file.name(), NAME_W)
     );
+    // 100% needs the same words, the same phrases and the same length:
+    // the same text, even if the files differ in format or layout.
+    let shared = if m.similarity_percentage >= 99.95 {
+        "same text".to_string()
+    } else {
+        format!(
+            "{} and {} in common",
+            plural(m.shared_keyword_count, "word", "words"),
+            plural(m.shared_bigram_count, "phrase", "phrases")
+        )
+    };
     println!(
         "        {}",
         dim(&format!(
-            "{} and {} in common · {}",
-            plural(m.shared_keyword_count, "word", "words"),
-            plural(m.shared_bigram_count, "phrase", "phrases"),
+            "{} · {}",
+            shared,
             folder_of(&m.candidate_file, root)
         ))
     );

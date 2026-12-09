@@ -18,3 +18,120 @@ fn test_similarity_algorithm() {
     assert_eq!(count, 2);
     assert!(sim >= 50.0, "Should have at least 50% similarity");
 }
+
+use crate::core::test_support::{no_progress, temp_dir};
+use std::path::Path;
+
+/// Writes `text` to `dir/name` and returns its `FileInfo`.
+fn doc(dir: &Path, name: &str, text: &str) -> FileInfo {
+    let path = dir.join(name);
+    fs::write(&path, text).unwrap();
+    FileInfo::from_metadata(path.clone(), &fs::metadata(&path).unwrap())
+}
+
+#[test]
+fn short_and_accented_stopwords_are_dropped() {
+    let words = tokenize_words("Más él también análisis ñandú IA está sobre Rust");
+    assert_eq!(words, ["análisis", "ñandú", "rust"]);
+}
+
+#[test]
+fn same_text_scores_100_and_unrelated_text_scores_low() {
+    let dir = temp_dir("similarity_scores");
+    let base = doc(
+        &dir,
+        "base.txt",
+        "redes neuronales aplicadas al análisis de imágenes médicas",
+    );
+    let copy = doc(
+        &dir,
+        "copy.md",
+        "Redes neuronales, aplicadas al análisis de imágenes médicas.",
+    );
+    let other = doc(
+        &dir,
+        "other.txt",
+        "receta tradicional de paella valenciana con mariscos",
+    );
+
+    let found =
+        find_similar_documents(&base, &[base.clone(), copy, other], 0.0, &no_progress).unwrap();
+
+    let names: Vec<&str> = found
+        .matches
+        .iter()
+        .map(|m| m.candidate_file.name())
+        .collect();
+    assert_eq!(
+        names,
+        ["copy.md", "other.txt"],
+        "base file must not match itself"
+    );
+    assert!(found.matches[0].similarity_percentage >= 99.95);
+    assert!(found.matches[1].similarity_percentage < 15.0);
+}
+
+#[test]
+fn threshold_filters_and_blank_documents_are_counted() {
+    let dir = temp_dir("similarity_threshold");
+    let base = doc(
+        &dir,
+        "base.txt",
+        "compiladores optimización registros memoria caché",
+    );
+    let half = doc(
+        &dir,
+        "half.txt",
+        "compiladores optimización jardinería tomates",
+    );
+    let blank = doc(&dir, "blank.txt", "   \n");
+    let image = doc(
+        &dir,
+        "photo.jpg",
+        "compiladores optimización registros memoria caché",
+    );
+
+    let found = find_similar_documents(&base, &[half, blank, image], 90.0, &no_progress).unwrap();
+
+    assert!(found.matches.is_empty(), "half-related text is below 90%");
+    assert_eq!(found.unreadable, 1, "the blank file is counted");
+    assert_eq!(found.too_big, 0);
+}
+
+#[test]
+fn documents_over_the_limit_are_skipped_not_read() {
+    let dir = temp_dir("similarity_too_big");
+    let base = doc(&dir, "base.txt", "teoría de grafos caminos mínimos");
+    let mut huge = doc(&dir, "huge.txt", "teoría de grafos caminos mínimos");
+    huge.size_bytes = MAX_DOCUMENT_BYTES + 1; // pretend: writing 50 MB is too slow for a test
+
+    let found = find_similar_documents(&base, &[huge], 0.0, &no_progress).unwrap();
+
+    assert!(found.matches.is_empty());
+    assert_eq!(found.too_big, 1);
+}
+
+#[test]
+fn base_without_text_or_words_is_an_error() {
+    let dir = temp_dir("similarity_errors");
+    let blank = doc(&dir, "blank.txt", "");
+    let stop = doc(&dir, "stop.txt", "el de la y que para");
+
+    let err = find_similar_documents(&blank, &[], 30.0, &no_progress).unwrap_err();
+    assert_eq!(err, SimilarityError::NoText);
+    let err = find_similar_documents(&stop, &[], 30.0, &no_progress).unwrap_err();
+    assert_eq!(err, SimilarityError::NoWords);
+}
+
+#[test]
+fn a_damaged_pdf_counts_as_unreadable_without_crashing() {
+    let dir = temp_dir("similarity_bad_pdf");
+    let base = doc(&dir, "base.txt", "criptografía asimétrica claves públicas");
+    let pdfs: Vec<FileInfo> = (0..8)
+        .map(|i| doc(&dir, &format!("bad{i}.pdf"), "%PDF-1.4 not really a pdf"))
+        .collect();
+
+    let found = find_similar_documents(&base, &pdfs, 0.0, &no_progress).unwrap();
+
+    assert_eq!(found.unreadable, 8);
+}

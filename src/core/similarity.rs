@@ -19,11 +19,18 @@
 //! two documents are in **real content**, not just isolated words.
 
 use crate::core::Progress;
+use crate::core::duplicates::hashing::hash_threads;
 use crate::core::files::is_document;
 use crate::core::models::FileInfo;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
+use std::panic;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex, Once};
+use std::thread;
 
 /// Minimum similarity shown when the user doesn't choose one.
 pub const DEFAULT_THRESHOLD: f64 = 30.0;
@@ -31,6 +38,10 @@ pub const DEFAULT_THRESHOLD: f64 = 30.0;
 pub const VERY_SIMILAR: f64 = 70.0;
 /// From this score up (and below `VERY_SIMILAR`), documents count as related.
 pub const RELATED: f64 = 40.0;
+/// Candidates bigger than this are skipped: a text file this size is a log or
+/// a dataset, not a document, and reading it whole would only eat memory.
+/// The base file chosen by the user is always read.
+pub const MAX_DOCUMENT_BYTES: u64 = 50 * 1024 * 1024;
 
 /// Contains the result of comparing two documents by their content.
 #[derive(Debug, Clone)]
@@ -57,7 +68,7 @@ impl fmt::Display for SimilarityError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             SimilarityError::NoText => {
-                "Could not extract text from the base file. It may be empty or binary."
+                "Could not extract text from the base file. It may be empty, binary or a scanned PDF."
             }
             SimilarityError::NoWords => {
                 "The base file contains no analyzable words after cleaning."
@@ -67,6 +78,17 @@ impl fmt::Display for SimilarityError {
 }
 
 impl std::error::Error for SimilarityError {}
+
+/// What a comparison found, and how many candidates it couldn't look at.
+#[derive(Debug, Default)]
+pub struct SimilarDocuments {
+    /// Matches at or above the threshold, most similar first.
+    pub matches: Vec<SimilarityMatch>,
+    /// Documents with no text to read: blank, damaged, or scanned PDFs.
+    pub unreadable: usize,
+    /// Documents skipped for being over `MAX_DOCUMENT_BYTES`.
+    pub too_big: usize,
+}
 
 // ─────────────────────────────────────────────────────────────
 // TEXT EXTRACTION
@@ -80,16 +102,37 @@ impl std::error::Error for SimilarityError {}
 /// Returns `None` if the file cannot be read.
 pub fn extract_text_from_file(file: &FileInfo) -> Option<String> {
     if file.extension_or("") == "pdf" {
-        // pdf-extract panics on some malformed PDFs: catch it and treat the file
-        // as unreadable. The panic hook is silenced so no backtrace hits the screen.
-        let previous_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
-        let result = std::panic::catch_unwind(|| pdf_extract::extract_text(&file.path));
-        std::panic::set_hook(previous_hook);
-        result.ok()?.ok()
+        read_pdf(&file.path)
     } else {
         fs::read_to_string(&file.path).ok()
     }
+}
+
+thread_local! {
+    /// True while this thread is inside `pdf_extract`.
+    static IN_PDF: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The text of a PDF. pdf-extract panics on some malformed PDFs: the panic is
+/// caught and the file treated as unreadable. A panic hook, installed once,
+/// keeps those panics off the screen and lets every other panic through.
+/// (Swapping the hook around each call instead isn't safe with several
+/// threads reading PDFs: one could restore the hook while another is inside.)
+fn read_pdf(path: &Path) -> Option<String> {
+    static QUIET_PDF_PANICS: Once = Once::new();
+    QUIET_PDF_PANICS.call_once(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            if !IN_PDF.get() {
+                previous(info);
+            }
+        }));
+    });
+
+    IN_PDF.set(true);
+    let result = panic::catch_unwind(|| pdf_extract::extract_text(path));
+    IN_PDF.set(false);
+    result.ok()?.ok()
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -99,43 +142,50 @@ pub fn extract_text_from_file(file: &FileInfo) -> Option<String> {
 /// Common words (stopwords) in Spanish and English that carry no thematic
 /// meaning and should be excluded from the analysis.
 ///
-/// This improves accuracy: if two documents share "de", "el", "la", "the",
-/// that does not make them similar in content.
+/// This improves accuracy: if two documents share "para", "este", "the",
+/// that does not make them similar in content. Only words of 3 or more letters
+/// are listed: shorter ones are dropped anyway. Spanish words appear with and
+/// without their accent, since both spellings show up in real documents.
 // Kept hand-formatted, one language per block: rustfmt can't place the
 // language comments stably inside the array.
 #[rustfmt::skip]
 const STOPWORDS: &[&str] = &[
     // Spanish
-    "de", "el", "la", "los", "las", "un", "una", "unos", "unas",
-    "en", "con", "por", "para", "del", "al", "se", "lo", "le",
-    "que", "es", "su", "son", "nos", "ha", "han", "si", "ya",
-    "pero", "como", "mas", "yo", "tu", "el", "no", "a", "e",
-    "o", "y", "ni", "se", "te", "me", "mi", "ti", "so",
+    "los", "las", "una", "unos", "unas", "uno", "con", "por", "para", "del",
+    "que", "qué", "son", "nos", "han", "pero", "como", "cómo", "mas", "más",
+    "sus", "les", "sin", "ser", "fue", "era", "hay", "muy", "sobre", "entre",
+    "este", "esta", "está", "estos", "estas", "ese", "esa", "esos", "esas",
+    "eso", "esto", "están", "estan", "cuando", "donde", "dónde", "porque",
+    "cual", "cuál", "otro", "otra", "otros", "otras", "todo", "toda", "todos",
+    "todas", "también", "tambien", "hasta", "desde", "tiene", "puede", "ella",
+    "ellos", "ellas", "mismo", "misma", "aquí", "aqui", "así", "asi", "sino",
+    "según", "segun", "cada", "algo", "nada", "bien", "solo", "sólo", "había",
+    "habia", "sea",
     // English
-    "the", "a", "an", "is", "are", "was", "were", "be", "been",
-    "being", "have", "has", "had", "do", "does", "did", "will",
-    "would", "should", "could", "may", "might", "shall", "can",
-    "to", "of", "in", "for", "on", "with", "at", "by", "from",
-    "this", "that", "these", "those", "it", "its", "he", "she",
-    "they", "we", "you", "i", "and", "or", "but", "not", "so",
-    "if", "as", "up", "all", "any", "each", "both", "few", "more",
+    "the", "are", "was", "were", "been", "being", "have", "has", "had", "does",
+    "did", "will", "would", "should", "could", "may", "might", "shall", "can",
+    "for", "with", "from", "this", "that", "these", "those", "its", "she",
+    "they", "you", "and", "but", "not", "all", "any", "each", "both", "few",
+    "more", "most", "than", "then", "there", "their", "them", "what", "which",
+    "who", "when", "where", "why", "how", "about", "into", "out", "over",
+    "also", "just", "only", "such", "other", "some", "our", "your", "his",
+    "her", "very",
 ];
+
+/// `STOPWORDS` as a set, built once.
+static STOPWORD_SET: LazyLock<HashSet<&str>> =
+    LazyLock::new(|| STOPWORDS.iter().copied().collect());
 
 /// Converts text into a list of clean, meaningful words:
 ///
 /// 1. Splits on anything that isn't a letter or a digit (spaces, punctuation).
 /// 2. Converts everything to lowercase.
-/// 3. Discards very short words (one or two plain letters) and common stopwords.
-///
-/// Performance note: the stopwords HashSet is built on every call.
-/// If comparing thousands of files in the future, consider moving it to a
-/// static `OnceLock<HashSet>` so it is built only once.
+/// 3. Discards very short words (one or two letters, counting "é" as one)
+///    and common stopwords.
 pub fn tokenize_words(text: &str) -> Vec<String> {
-    let stopwords: HashSet<&str> = STOPWORDS.iter().copied().collect();
-
     text.split(|c: char| !c.is_alphanumeric())
         .map(str::to_lowercase)
-        .filter(|w| w.len() > 2 && !stopwords.contains(w.as_str()))
+        .filter(|w| w.chars().count() > 2 && !STOPWORD_SET.contains(w.as_str()))
         .collect()
 }
 
@@ -256,17 +306,11 @@ fn calculate_composite_score(a: &Document, b: &Document) -> (f64, usize, usize) 
 // ─────────────────────────────────────────────────────────────
 
 /// Compares a base document against a list of candidates and returns
-/// those that exceed the minimum similarity threshold.
+/// those that reach the minimum similarity threshold, most similar first.
 ///
-/// ### Process:
-/// 1. Extracts and tokenizes the text of the base document.
-/// 2. For each candidate, extracts its text and computes the composite score.
-/// 3. Filters out those below the threshold and sorts the results.
-///
-/// ### Parameters:
-/// - `target_file`: The document used as the reference.
-/// - `candidates`: All files to compare against.
-/// - `min_threshold_percentage`: Minimum percentage to include in results (0-100).
+/// Candidates are only text or PDF files (never the base file itself), read
+/// on a few threads. Those over `MAX_DOCUMENT_BYTES` or with no text are
+/// counted in the result instead of compared.
 ///
 /// Returns an error when the base document has no usable text (empty,
 /// binary, or a scanned PDF).
@@ -277,48 +321,68 @@ pub fn find_similar_documents(
     candidates: &[FileInfo],
     min_threshold_percentage: f64,
     on_progress: Progress,
-) -> Result<Vec<SimilarityMatch>, SimilarityError> {
+) -> Result<SimilarDocuments, SimilarityError> {
     let target = Document::read(target_file).ok_or(SimilarityError::NoText)?;
     if target.words.is_empty() {
         return Err(SimilarityError::NoWords);
     }
 
-    let mut matches = Vec::new();
-
-    // Only text or PDF files, and never the base file against itself
     let others: Vec<&FileInfo> = candidates
         .iter()
         .filter(|c| c.path != target_file.path && is_document(c))
         .collect();
+    let (too_big, others): (Vec<&FileInfo>, Vec<&FileInfo>) = others
+        .into_iter()
+        .partition(|c| c.size_bytes > MAX_DOCUMENT_BYTES);
 
-    for (read, candidate) in others.iter().enumerate() {
-        on_progress(read, others.len());
+    let next = AtomicUsize::new(0);
+    let read = AtomicUsize::new(0);
+    let unreadable = AtomicUsize::new(0);
+    let matches = Mutex::new(Vec::new());
+    on_progress(0, others.len());
 
-        let Some(document) = Document::read(candidate) else {
-            continue;
-        };
-        let (similarity, shared_words, shared_bigrams) =
-            calculate_composite_score(&target, &document);
-
-        if similarity >= min_threshold_percentage {
-            matches.push(SimilarityMatch {
-                candidate_file: (*candidate).clone(),
-                similarity_percentage: similarity,
-                shared_keyword_count: shared_words,
-                shared_bigram_count: shared_bigrams,
+    // Same thread count as hashing: reading PDFs is CPU-bound in the same way.
+    thread::scope(|scope| {
+        for _ in 0..hash_threads().clamp(1, others.len().max(1)) {
+            scope.spawn(|| {
+                while let Some(candidate) = others.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    match Document::read(candidate) {
+                        None => {
+                            unreadable.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Some(document) => {
+                            let (similarity, shared_words, shared_bigrams) =
+                                calculate_composite_score(&target, &document);
+                            if similarity >= min_threshold_percentage {
+                                matches.lock().unwrap().push(SimilarityMatch {
+                                    candidate_file: (*candidate).clone(),
+                                    similarity_percentage: similarity,
+                                    shared_keyword_count: shared_words,
+                                    shared_bigram_count: shared_bigrams,
+                                });
+                            }
+                        }
+                    }
+                    on_progress(read.fetch_add(1, Ordering::Relaxed) + 1, others.len());
+                }
             });
         }
-    }
-    on_progress(others.len(), others.len());
-
-    // Sort from highest to lowest similarity
-    matches.sort_by(|a, b| {
-        b.similarity_percentage
-            .partial_cmp(&a.similarity_percentage)
-            .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    Ok(matches)
+    // Most similar first; equal scores by path, so the order doesn't depend
+    // on which thread finished first.
+    let mut matches = matches.into_inner().unwrap();
+    matches.sort_by(|a, b| {
+        b.similarity_percentage
+            .total_cmp(&a.similarity_percentage)
+            .then_with(|| a.candidate_file.path.cmp(&b.candidate_file.path))
+    });
+
+    Ok(SimilarDocuments {
+        matches,
+        unreadable: unreadable.into_inner(),
+        too_big: too_big.len(),
+    })
 }
 
 #[cfg(test)]

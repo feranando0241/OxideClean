@@ -165,6 +165,8 @@ Option **[7]** compares documents using a **Composite Score**:
 
 **Supported file types:** PDF, TXT, MD, JSON, CSV, RS, PY, JS, C, CPP
 
+Common words in English and Spanish (with or without accents) are ignored. Documents are read on up to 4 threads; files over 50 MB are skipped, and the results say how many documents were skipped or had no text to read (blank, damaged or scanned PDFs).
+
 **Threshold guide:**
 
 | Range | Meaning |

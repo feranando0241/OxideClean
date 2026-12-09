@@ -32,9 +32,9 @@ pub fn show_similar_documents(
     files: &[FileInfo],
     threshold: f64,
 ) -> Result<(), AppError> {
-    let matches = with_spinner("Reading documents", "documents", |progress| {
+    let found = with_spinner("Reading documents", "documents", |progress| {
         find_similar_documents(target, files, threshold, progress)
     })?;
-    print_similarity_results(root, target.name(), &matches, threshold);
+    print_similarity_results(root, target.name(), &found, threshold);
     Ok(())
 }
