@@ -18,11 +18,13 @@
 //!   moving extra copies to the Trash
 //! - `screenshots` screenshots left behind after pasting them (ADR-0008)
 //! - `similarity`  comparing documents by content
+//! - `docx`        the text of a Word document, for `similarity`
 //! - `trash`       what every move to the Trash shares: one attempt per item
 //!   and a report of what stayed and why
 
 pub mod artifact_trash;
 pub mod artifacts;
+pub mod docx;
 pub mod duplicates;
 pub mod files;
 pub mod models;

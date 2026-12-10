@@ -7,11 +7,10 @@ use crate::core::files::{
 };
 use crate::core::models::FileInfo;
 use crate::core::old_files::{ARRIVAL_GRACE_DAYS, ForgottenFile, OldFiles};
-use crate::core::similarity::{RELATED, SimilarityMatch, VERY_SIMILAR};
 use crate::core::trash::TrashOutcome;
 use crate::ui::style::{
-    bar, bold, dim, folder_of, format_age, format_size, green, header, hint, plural, relative,
-    rule, size_cell, truncate, yellow,
+    bar, bold, dim, folder_of, format_age, format_size, header, hint, plural, relative, rule,
+    size_cell, truncate, yellow,
 };
 use std::path::{Path, PathBuf};
 
@@ -336,65 +335,6 @@ fn print_files_left_out(found: &OldFiles) {
     }
     hint("Copies made without keeping dates look new. Nothing was moved or changed.");
     println!();
-}
-
-// ─────────────────────────────────────────────────────────────
-// SIMILAR DOCUMENTS
-// ─────────────────────────────────────────────────────────────
-
-/// Displays the results of the content similarity comparison.
-pub fn print_similarity_results(
-    root: &Path,
-    target_name: &str,
-    matches: &[SimilarityMatch],
-    threshold: f64,
-) {
-    header(&format!("Documents similar to '{}'", target_name));
-    hint(&format!("Showing matches of {:.0}% or more.", threshold));
-    hint(&format!(
-        "{:.0}%+ very similar · {:.0}-{:.0}% related · below {:.0}% loosely related",
-        VERY_SIMILAR,
-        RELATED,
-        VERY_SIMILAR - 1.0,
-        RELATED
-    ));
-
-    if matches.is_empty() {
-        println!("\nNo document is at least {:.0}% similar.", threshold);
-        hint("Try a lower percentage. Scanned PDFs (images of text) can't be compared.\n");
-        return;
-    }
-
-    println!();
-    for m in matches {
-        print_similarity_match(root, m);
-    }
-    println!();
-}
-
-/// One match: its score with a bar, then what it shares and where it is.
-fn print_similarity_match(root: &Path, m: &SimilarityMatch) {
-    let pct = format!("{:>5.1}%", m.similarity_percentage);
-    let pct = match m.similarity_percentage {
-        p if p >= VERY_SIMILAR => green(&bold(&pct)),
-        p if p >= RELATED => yellow(&pct),
-        _ => pct,
-    };
-    println!(
-        "{}  {}  {}",
-        pct,
-        bar(m.similarity_percentage, 100.0, 20),
-        truncate(m.candidate_file.name(), NAME_W)
-    );
-    println!(
-        "        {}",
-        dim(&format!(
-            "{} and {} in common · {}",
-            plural(m.shared_keyword_count, "word", "words"),
-            plural(m.shared_bigram_count, "phrase", "phrases"),
-            folder_of(&m.candidate_file, root)
-        ))
-    );
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -7,8 +7,18 @@ edition = "2024"
 trash = "5.2.9"
 sha2 = "0.11"
 pdf-extract = "0.12"
+# Inflates .docx archives (core/docx.rs). Already built for pdf-extract
+# (lopdf depends on it), so it adds no new crate.
+flate2 = "1"
+
+# Desktop window (docs/gui). Optional so the CLI builds and audits as before:
+# `cargo run --features gui -- --gui`.
+dioxus = { version = "=0.7.10", features = ["desktop"], optional = true }
 
 # Only to read the screenshot mark macOS sets on files (getxattr). Already
 # built for sha2, so it adds no new crate.
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+
+[features]
+gui = ["dep:dioxus"]

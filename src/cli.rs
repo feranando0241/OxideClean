@@ -55,6 +55,11 @@ ACTIONS:
       --yes, -y            ...without asking
     --similar <FILE>       Documents with content similar to FILE
       --threshold <N>      Minimum similarity percentage (default 30)
+    --similar-pairs        Every pair of documents with similar content, such as
+                           versions of the same file saved under other names
+      --threshold <N>      Minimum similarity percentage (default 30)
+      --trash              ...and choose which files with the same text as
+                           another to move to the Trash (one always stays)
 
 OPTIONS:
     --exclude <FOLDER>     Leave FOLDER out of the scan (can be repeated)
@@ -99,6 +104,12 @@ pub enum Action {
     Similar {
         file: String,
         threshold: f64,
+    },
+    /// Every pair of documents at least `threshold` similar; with `trash`,
+    /// then choose files with the same text as another to move.
+    SimilarPairs {
+        threshold: f64,
+        trash: bool,
     },
     /// Screenshots older than `days`, optionally moved to the Trash.
     Screenshots {
@@ -239,6 +250,10 @@ fn action_for<'a, I: Iterator<Item = &'a String>>(
             file: take_value(iter, flag)?,
             threshold: DEFAULT_THRESHOLD,
         },
+        "--similar-pairs" => Action::SimilarPairs {
+            threshold: DEFAULT_THRESHOLD,
+            trash: false,
+        },
         _ => return Ok(None),
     };
     Ok(Some(action))
@@ -283,22 +298,25 @@ impl Modifiers {
         let is_screenshots = matches!(action, Some(Action::Screenshots { .. }));
         let is_organize = matches!(action, Some(Action::Organize { .. }));
         let is_undo = matches!(action, Some(Action::Undo { .. }));
-        let is_similar = matches!(action, Some(Action::Similar { .. }));
+        let is_pairs = matches!(action, Some(Action::SimilarPairs { .. }));
+        let is_similar = is_pairs || matches!(action, Some(Action::Similar { .. }));
 
-        let problem = if self.trash && !is_dupes && !is_artifacts && !is_screenshots {
-            "--trash can only be used with --dupes, --artifacts or --screenshots"
+        let problem = if self.trash && !is_dupes && !is_artifacts && !is_screenshots && !is_pairs {
+            "--trash can only be used with --dupes, --artifacts, --screenshots or --similar-pairs"
         } else if self.keep_in.is_some() && !is_dupes {
             "--keep-in can only be used with --dupes"
         } else if self.apply && !is_organize {
             "--apply can only be used with --organize"
         } else if self.assume_yes && !self.trash && !self.apply && !is_undo {
             "--yes can only be used with --trash, --apply or --undo"
+        } else if is_pairs && self.assume_yes {
+            "--yes can't be used with --similar-pairs: the files to move must be chosen"
         } else if self.all && self.assume_yes {
             "--yes can't be used with --all: active projects must be chosen"
         } else if self.all && !is_artifacts {
             "--all can only be used with --artifacts"
         } else if self.threshold.is_some() && !is_similar {
-            "--threshold can only be used with --similar"
+            "--threshold can only be used with --similar or --similar-pairs"
         } else {
             return Ok(());
         };
@@ -324,6 +342,10 @@ impl Modifiers {
             Action::Similar { file, .. } => Action::Similar {
                 file,
                 threshold: threshold.unwrap_or(DEFAULT_THRESHOLD),
+            },
+            Action::SimilarPairs { .. } => Action::SimilarPairs {
+                threshold: threshold.unwrap_or(DEFAULT_THRESHOLD),
+                trash,
             },
             Action::Artifacts { days, .. } => Action::Artifacts {
                 days,

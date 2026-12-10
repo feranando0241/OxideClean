@@ -10,7 +10,7 @@
 //! - `artifacts`   build folders
 //! - `screenshots` screenshots left behind
 //! - `organize`    sorting loose files into folders, and undoing it
-//! - `similar`     comparing one document with the others
+//! - `similar`     comparing documents: one against the others, or all pairs
 
 mod artifacts;
 mod duplicates;
@@ -22,7 +22,7 @@ pub use artifacts::handle_artifacts;
 pub use duplicates::{DupesMode, handle_duplicates};
 pub use organize::{handle_organize, handle_undo};
 pub use screenshots::handle_screenshots;
-pub use similar::show_similar_documents;
+pub use similar::{show_similar_documents, show_similar_pairs};
 
 use crate::cli::{Action, RunOptions};
 use crate::core::files::{filter_by_extension, find_same_name_files, get_top_largest};
@@ -186,6 +186,9 @@ pub fn run_action(root: &Path, action: Action, options: &RunOptions) -> Result<(
         Action::Similar { file, threshold } => {
             let target = similar::locate_base_file(root, &file)?;
             show_similar_documents(root, &target, &files, threshold)?;
+        }
+        Action::SimilarPairs { threshold, trash } => {
+            show_similar_pairs(root, &files, threshold, trash)?
         }
         Action::Screenshots {
             days,

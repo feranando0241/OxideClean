@@ -667,10 +667,85 @@ fn screenshots_lists_only_old_ones_and_moves_nothing() {
 }
 
 #[test]
+fn similar_pairs_lists_each_related_pair_once() {
+    let dir = fixture("similar_pairs");
+    let out = run(&[path_str(&dir), "--similar-pairs"], "");
+    fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("Similar documents in this folder"),
+        "{}",
+        text
+    );
+    assert!(
+        text.contains("1 similar pair among 3 documents compared"),
+        "{}",
+        text
+    );
+    let results = text.split("loosely related").nth(1).unwrap_or("");
+    assert_eq!(results.matches("draft.txt").count(), 1, "{}", text);
+    assert_eq!(results.matches("report.txt").count(), 1, "{}", text);
+    assert!(
+        !results.contains("notes.md"),
+        "unrelated document must not pair"
+    );
+}
+
+#[test]
+fn similar_pairs_groups_same_text_and_trash_needs_a_terminal() {
+    let dir = fixture("similar_pairs_trash");
+    // The report again, saved as Markdown: the same text in another format
+    fs::copy(dir.join("Docs/report.txt"), dir.join("report-copy.md")).unwrap();
+
+    let listed = run(&[path_str(&dir), "--similar-pairs"], "");
+    let refused = run(&[path_str(&dir), "--similar-pairs", "--trash"], "1\n");
+    let both_exist = dir.join("Docs/report.txt").exists() && dir.join("report-copy.md").exists();
+    fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(listed.status.code(), Some(0), "stderr: {}", stderr(&listed));
+    let text = stdout(&listed);
+    assert!(text.contains("Same text in several files"), "{}", text);
+    assert!(text.contains("1 group with the same text"), "{}", text);
+    assert!(text.contains("Add --trash"), "{}", text);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        stderr(&refused).contains("Nothing was moved"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(both_exist, "without a terminal nothing may be trashed");
+}
+
+#[test]
+fn interactive_similarity_can_list_pairs() {
+    let dir = fixture("interactive_pairs");
+    // 7: similar documents, 2: every pair, Enter: recommended percentage
+    let input = format!("{}\n7\n2\n\n0\nq\n", path_str(&dir));
+    let out = run(&[], &input);
+    fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert!(
+        text.contains("How similar should the pairs be?"),
+        "{}",
+        text
+    );
+    assert!(
+        text.contains("1 similar pair among 3 documents compared"),
+        "{}",
+        text
+    );
+}
+
+#[test]
 fn interactive_similarity_rejects_nan_as_a_percentage() {
     let dir = fixture("interactive_nan");
-    // 7: similar documents, 1: first document, 4: type a percentage
-    let input = format!("{}\n7\n1\n4\nnan\n0\nq\n", path_str(&dir));
+    // 7: similar documents, 1: one against the others, 1: first document,
+    // 4: type a percentage
+    let input = format!("{}\n7\n1\n1\n4\nnan\n0\nq\n", path_str(&dir));
     let out = run(&[], &input);
     fs::remove_dir_all(&dir).unwrap();
 

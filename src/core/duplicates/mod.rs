@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub mod hash_cache;
-mod hashing;
+pub(crate) mod hashing;
 pub mod trash;
 
 #[cfg(all(test, unix))]
