@@ -432,4 +432,4 @@ This project started on 2026-09-24 as one 583-line `main.rs` with four tests. Th
 
 ## License
 
-This project is open source and available under the MIT License.
+This project is open source and available under the [MIT License](LICENSE).
