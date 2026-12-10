@@ -2,6 +2,7 @@
 name = "oxide_clean"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 trash = "5.2.9"
