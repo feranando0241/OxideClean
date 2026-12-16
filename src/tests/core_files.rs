@@ -157,3 +157,9 @@ fn newest_is_the_one_modified_last_and_only_if_it_is_alone() {
     assert!(newest(&[&old, &undated]).is_none(), "a file without a date");
     assert!(newest(&[]).is_none());
 }
+
+#[test]
+fn test_total_size_adds_every_file() {
+    assert_eq!(total_size(&sample()), 60);
+    assert_eq!(total_size(&[]), 0);
+}

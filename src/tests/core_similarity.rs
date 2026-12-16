@@ -29,7 +29,7 @@ fn repeated_words_weigh_more_but_logarithmically() {
     assert_eq!(w["nodo"], 1.0);
 }
 
-use crate::core::test_support::{doc, no_progress, temp_dir};
+use crate::core::test_support::{ProgressSeen, doc, file_info, no_progress, temp_dir};
 
 #[test]
 fn short_and_accented_stopwords_are_dropped() {
@@ -132,12 +132,21 @@ fn threshold_filters_and_blank_documents_are_counted() {
 fn documents_over_the_limit_are_skipped_not_read() {
     let dir = temp_dir("similarity_too_big");
     let base = doc(&dir, "base.txt", "teoría de grafos caminos mínimos");
+    // Pretend sizes: writing 50 MB is too slow for a test. Written out, not
+    // MAX_DOCUMENT_BYTES, so changing the limit must fail this test.
     let mut huge = doc(&dir, "huge.txt", "teoría de grafos caminos mínimos");
-    huge.size_bytes = MAX_DOCUMENT_BYTES + 1; // pretend: writing 50 MB is too slow for a test
+    huge.size_bytes = 50 * 1024 * 1024 + 1;
+    let mut thesis = doc(&dir, "thesis.txt", "teoría de grafos caminos mínimos");
+    thesis.size_bytes = 10 * 1024 * 1024;
 
-    let found = find_similar_documents(&base, &[huge], 0.0, &no_progress).unwrap();
+    let found = find_similar_documents(&base, &[huge, thesis], 0.0, &no_progress).unwrap();
 
-    assert!(found.matches.is_empty());
+    let names: Vec<&str> = found
+        .matches
+        .iter()
+        .map(|m| m.candidate_file.name())
+        .collect();
+    assert_eq!(names, ["thesis.txt"], "a long thesis is still read");
     assert_eq!(found.too_big, 1);
 }
 
@@ -183,9 +192,12 @@ fn pairs_are_found_once_most_similar_first_and_unreadable_counted() {
         doc(&dir, "photo.jpg", cv),
     ];
 
-    let read = read_documents(&files, &no_progress);
-    let found = read.similar_pairs(50.0, &no_progress);
+    let (reading, pairing) = (ProgressSeen::default(), ProgressSeen::default());
+    let read = read_documents(&files, &|done, total| reading.report(done, total));
+    let found = read.similar_pairs(50.0, &|done, total| pairing.report(done, total));
 
+    assert_eq!(reading.ended_at(), (5, 5), "every document but the image");
+    assert_eq!(pairing.ended_at(), (4, 4), "every document read");
     assert_eq!(read.count(), 4, "the blank file and the image are not read");
     assert_eq!(read.unreadable, 1);
     assert!(found.same_text.is_empty());
@@ -363,5 +375,86 @@ fn with_one_document_the_version_is_described_from_the_base() {
             ("longer.txt", Inside::FirstInSecond),
             ("shorter.txt", Inside::SecondInFirst)
         ]
+    );
+}
+
+#[test]
+fn the_score_weighs_words_phrases_and_length_as_documented() {
+    let dir = temp_dir("similarity_exact");
+    let base = doc(&dir, "base.txt", "grafos nodos aristas caminos");
+    let half = doc(&dir, "half.txt", "grafos nodos");
+
+    let found = find_similar_documents(&base, &[half], 0.0, &no_progress).unwrap();
+
+    // Words: 2 of 4 shared. Phrases: 1 of 3. Length: 2 words against 4.
+    let expected = 0.5 * 50.0 + 0.4 * (100.0 / 3.0) + 0.1 * 50.0;
+    let score = found.matches[0].similarity_percentage;
+    assert!((score - expected).abs() < 1e-9, "{} != {}", score, expected);
+}
+
+/// A one-page PDF showing `text` in Helvetica, with a correct cross-reference
+/// table, as a word processor saves it.
+fn pdf(text: &str) -> Vec<u8> {
+    let content = format!("BT /F1 12 Tf 72 720 Td ({}) Tj ET", text);
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            content.len(),
+            content
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n{}\nendobj\n", i + 1, body).as_bytes());
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for at in offsets {
+        out.extend(format!("{:010} 00000 n \n", at).as_bytes());
+    }
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+            objects.len() + 1,
+            xref
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+#[test]
+fn text_is_read_from_a_real_pdf() {
+    let dir = temp_dir("similarity_pdf");
+    let words = "criptografia asimetrica claves publicas firmas digitales";
+    let base = doc(&dir, "base.txt", words);
+    let paper = dir.join("paper.pdf");
+    fs::write(&paper, pdf(words)).unwrap();
+
+    let found = find_similar_documents(&base, &[file_info(&paper)], 0.0, &no_progress).unwrap();
+
+    assert_eq!(found.unreadable, 0, "the PDF was read");
+    assert!(found.matches[0].similarity_percentage >= 99.95);
+}
+
+#[test]
+fn errors_explain_themselves() {
+    assert!(
+        SimilarityError::NoText
+            .to_string()
+            .contains("Could not extract text")
+    );
+    assert!(
+        SimilarityError::NoWords
+            .to_string()
+            .contains("no analyzable words")
     );
 }

@@ -132,12 +132,16 @@ fn test_build_folder_changed_moments_ago_is_left_alone() {
     // A timestamp in the future is no proof that it's quiet
     set_modified(&inside, later() + DAY);
     let future = remove(&dir, &found.found);
+    // Nine minutes is still inside the 10-minute margin
+    set_modified(&inside, later() - Duration::from_secs(9 * 60));
+    let minutes = remove(&dir, &found.found);
     // Just past the limit it can go
     set_modified(&inside, later() - Duration::from_secs(11 * 60));
     let quiet = remove(&dir, &found.found);
 
     assert_eq!(recent.skipped[0].1, ArtifactSkip::RecentlyChanged);
     assert_eq!(future.skipped[0].1, ArtifactSkip::RecentlyChanged);
+    assert_eq!(minutes.skipped[0].1, ArtifactSkip::RecentlyChanged);
     assert_eq!(quiet.moved, 1);
 }
 

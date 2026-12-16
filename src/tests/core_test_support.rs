@@ -69,6 +69,25 @@ pub fn doc(dir: &Path, name: &str, text: &str) -> FileInfo {
     file_info(&path)
 }
 
+/// Watches the progress a function reports, from any thread, to check that
+/// it ends at its own total. Pass it as `&|done, total| seen.report(done, total)`.
+#[derive(Default)]
+pub struct ProgressSeen(std::sync::Mutex<(usize, usize)>);
+
+impl ProgressSeen {
+    pub fn report(&self, done: usize, total: usize) {
+        let mut seen = self.0.lock().unwrap();
+        // Threads may report out of order: keep the highest count
+        seen.0 = seen.0.max(done);
+        seen.1 = total;
+    }
+
+    /// `(highest count reported, last total reported)`.
+    pub fn ended_at(&self) -> (usize, usize) {
+        *self.0.lock().unwrap()
+    }
+}
+
 /// A progress callback that ignores progress.
 pub fn no_progress(_done: usize, _total: usize) {}
 

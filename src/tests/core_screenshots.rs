@@ -5,7 +5,7 @@
 use super::*;
 use crate::core::scanner::scan_directory;
 use crate::core::test_support::{
-    DAY, fake_trash, later, no_progress, set_modified, temp_dir, write,
+    DAY, ProgressSeen, fake_trash, later, no_progress, set_modified, temp_dir, write,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -144,13 +144,21 @@ fn test_trash_moves_only_unchanged_screenshots() {
         SystemTime::UNIX_EPOCH + DAY * 20_000,
     );
 
-    let report = remove_screenshots(&found, later(), DAY, &no_progress, &fake_trash(&dir));
+    let seen = ProgressSeen::default();
+    let report = remove_screenshots(
+        &found,
+        later(),
+        DAY,
+        &|done, total| seen.report(done, total),
+        &fake_trash(&dir),
+    );
     let first_gone = !dir.join("Screenshot 2026-01-01 at 1.00.00 PM.png").exists();
     let edited_kept = dir.join("Screenshot 2026-01-02 at 1.00.00 PM.png").exists();
     assert_eq!(found.len(), 4);
     assert_eq!(report.moved, 1);
     assert_eq!(report.moved_bytes, 10);
     assert_eq!(report.skipped.len(), 3);
+    assert_eq!(seen.ended_at(), (4, 4), "every one is attempted");
     assert!(
         report
             .skipped

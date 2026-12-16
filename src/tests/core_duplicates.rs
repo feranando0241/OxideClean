@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::core::scanner::scan_directory;
-use crate::core::test_support::{detect, set_modified, temp_dir};
+use crate::core::test_support::{ProgressSeen, detect, set_modified, temp_dir};
 
 #[test]
 fn test_duplicates_keep_oldest() {
@@ -73,18 +73,14 @@ fn test_progress_ends_at_total() {
     fs::write(dir.join("c.txt"), "diff").unwrap();
     fs::write(dir.join("d.txt"), "other size").unwrap();
 
-    // Threads may report out of order, so track the highest count seen
-    let max_done = AtomicUsize::new(0);
-    let seen_total = AtomicUsize::new(usize::MAX);
     let files = scan_directory(&dir, &|_, _| {}).unwrap();
+    let seen = ProgressSeen::default();
     find_exact_duplicates(&files, &HashCache::disabled(), &|done, total| {
-        max_done.fetch_max(done, Ordering::Relaxed);
-        seen_total.store(total, Ordering::Relaxed);
+        seen.report(done, total)
     });
 
     // Only the three 4-byte files need checking; all of them get checked
-    assert_eq!(seen_total.into_inner(), 3);
-    assert_eq!(max_done.into_inner(), 3);
+    assert_eq!(seen.ended_at(), (3, 3));
 }
 
 #[cfg(unix)]
@@ -114,4 +110,20 @@ fn test_same_prefix_different_content_not_duplicates() {
     let groups = detect(&dir);
 
     assert!(groups.is_empty());
+}
+
+#[test]
+fn test_totals_add_up_every_group() {
+    let dir = temp_dir("totals");
+    // Three copies of 7 bytes (2 extra) and two of 100 bytes (1 extra)
+    for name in ["a1", "a2", "a3"] {
+        fs::write(dir.join(name), "group a").unwrap();
+    }
+    for name in ["b1", "b2"] {
+        fs::write(dir.join(name), vec![1u8; 100]).unwrap();
+    }
+    let groups = detect(&dir);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(extra_copies_in(&groups), 3);
+    assert_eq!(wasted_bytes_in(&groups), 2 * 7 + 100);
 }

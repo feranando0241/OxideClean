@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::core::scanner::scan_directory;
-use crate::core::test_support::{DAY, later, no_progress, set_modified, temp_dir, write};
+use crate::core::test_support::{
+    DAY, ProgressSeen, later, no_progress, set_modified, temp_dir, write,
+};
 
 fn at(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(secs)
@@ -71,10 +73,14 @@ fn test_size_boundaries() {
             later(),
         )
     };
-    assert_eq!(folder(MB - 1).as_deref(), Some("Under 1 MB"));
-    assert_eq!(folder(MB).as_deref(), Some("1 MB to 100 MB"));
-    assert_eq!(folder(100 * MB).as_deref(), Some("100 MB to 1 GB"));
-    assert_eq!(folder(GB).as_deref(), Some("Over 1 GB"));
+    // Written out, not the code's MB: changing that constant must fail here
+    const MIB: u64 = 1_048_576;
+    assert_eq!(folder(MIB - 1).as_deref(), Some("Under 1 MB"));
+    assert_eq!(folder(MIB).as_deref(), Some("1 MB to 100 MB"));
+    assert_eq!(folder(100 * MIB - 1).as_deref(), Some("1 MB to 100 MB"));
+    assert_eq!(folder(100 * MIB).as_deref(), Some("100 MB to 1 GB"));
+    assert_eq!(folder(1024 * MIB - 1).as_deref(), Some("100 MB to 1 GB"));
+    assert_eq!(folder(1024 * MIB).as_deref(), Some("Over 1 GB"));
 }
 
 #[test]
@@ -102,10 +108,14 @@ fn test_moves_and_second_run_plans_nothing() {
     let dir = temp_dir("org_twice");
     fs::write(dir.join("notes.txt"), b"keep me").unwrap();
     write(&dir, "song.mp3", 10);
-    let report = apply_plan(&plan(&dir, OrganizeBy::Type), later(), &no_progress);
+    let seen = ProgressSeen::default();
+    let report = apply_plan(&plan(&dir, OrganizeBy::Type), later(), &|done, total| {
+        seen.report(done, total)
+    });
     let content = fs::read(dir.join("Documents/notes.txt")).unwrap();
     let again = plan(&dir, OrganizeBy::Type);
     assert_eq!(report.moved.len(), 2);
+    assert_eq!(seen.ended_at(), (2, 2));
     assert!(report.skipped.is_empty());
     assert_eq!(content, b"keep me");
     assert!(again.moves.is_empty() && again.skipped.is_empty());
@@ -346,8 +356,10 @@ fn test_undo_puts_everything_back_and_tidies_up() {
     fs::create_dir(dir.join("Audio")).unwrap();
     write(&dir, "Audio/mine.mp3", 10); // was there before: Audio/ must stay
     organize(&dir);
-    let report = undo_organize(&dir, &no_progress).unwrap();
+    let seen = ProgressSeen::default();
+    let report = undo_organize(&dir, &|done, total| seen.report(done, total)).unwrap();
     let content = fs::read(dir.join("notes.txt")).unwrap();
+    assert_eq!(seen.ended_at(), (2, 2));
     let state = (
         dir.join("song.mp3").exists(),
         dir.join("Documents").exists(),
@@ -425,4 +437,49 @@ fn test_no_log_means_nothing_to_undo() {
     let undo = undo_organize(&dir, &no_progress);
     assert_eq!(count, 0);
     assert_eq!(undo.unwrap_err().kind(), io::ErrorKind::NotFound);
+}
+
+#[test]
+fn test_files_changed_minutes_ago_are_left_alone() {
+    let dir = temp_dir("org_minutes");
+    write(&dir, "report.pdf", 10);
+    let files = scan_directory(&dir, &no_progress).unwrap();
+    let in_minutes = |n: u64| SystemTime::now() + Duration::from_secs(n * 60);
+    // Saved 9 minutes ago: inside the 10-minute margin, it may still be written
+    let soon = plan_organize(&dir, &files, OrganizeBy::Type, in_minutes(9));
+    let quiet = plan_organize(&dir, &files, OrganizeBy::Type, in_minutes(11));
+    assert_eq!(
+        skip_of(&soon.skipped, &dir.join("report.pdf")),
+        Some(MoveSkip::InProgress)
+    );
+    assert_eq!(quiet.moves.len(), 1);
+}
+
+/// `year_of` against the calendar counted day by day, 1970 to 2400: every
+/// leap rule (4, 100 and 400) and every New Year's and leap day on the way.
+#[test]
+fn test_year_of_matches_the_calendar_every_day() {
+    let leap = |y: i64| (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let mut day = 0;
+    for year in 1970..2400 {
+        for _ in 0..if leap(year) { 366 } else { 365 } {
+            // Noon, so no day is judged at its edge
+            assert_eq!(
+                year_of(at(day * 86_400 + 43_200)),
+                Some(year),
+                "day {}",
+                day
+            );
+            day += 1;
+        }
+    }
+}
+
+#[test]
+fn test_unreadable_log_is_an_error_not_nothing_to_undo() {
+    let dir = temp_dir("org_log_unreadable");
+    // There, but not readable as text: saying "nothing to undo" would hide
+    // the moves it holds
+    fs::create_dir(dir.join(LOG_NAME)).unwrap();
+    assert!(logged_moves(&dir).is_err());
 }

@@ -5,7 +5,9 @@ use crate::core::duplicates::find_exact_duplicates;
 use crate::core::duplicates::hash_cache::HashKind;
 use crate::core::duplicates::hashing::{full_hash, prefix_hash};
 use crate::core::scanner::scan_directory;
-use crate::core::test_support::{detect, fake_trash, no_progress, set_modified, temp_dir};
+use crate::core::test_support::{
+    ProgressSeen, detect, fake_trash, no_progress, set_modified, temp_dir,
+};
 use std::fs;
 
 #[test]
@@ -19,12 +21,10 @@ fn test_trash_moves_verified_copies_and_keeps_originals() {
     fs::write(dir.join("e_copy.bin"), vec![9u8; 5000]).unwrap();
 
     let groups = detect(&dir);
-    let max_done = AtomicUsize::new(0);
+    let seen = ProgressSeen::default();
     let report = remove_duplicates(
         &groups,
-        &|done, _| {
-            max_done.fetch_max(done, Ordering::Relaxed);
-        },
+        &|done, total| seen.report(done, total),
         &fake_trash(&dir),
     );
 
@@ -41,7 +41,7 @@ fn test_trash_moves_verified_copies_and_keeps_originals() {
     assert!(report.failed.is_empty());
     assert!(originals_kept && copies_gone);
     assert_eq!(in_fake_trash, 3);
-    assert_eq!(max_done.into_inner(), 5, "every involved file is verified");
+    assert_eq!(seen.ended_at(), (5, 5), "every involved file is verified");
 }
 
 #[test]

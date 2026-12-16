@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::core::scanner::scan_directory;
-use crate::core::test_support::{DAY, Rng, no_progress, random_project, temp_dir, write};
+use crate::core::test_support::{
+    DAY, ProgressSeen, Rng, no_progress, random_project, temp_dir, write,
+};
 
 const THRESHOLD: Duration = Duration::from_secs(90 * 86_400);
 
@@ -194,20 +196,28 @@ fn test_recent_git_activity_protects_the_project() {
     assert_eq!(found.active, 1);
 }
 
+#[cfg(unix)]
 #[test]
 fn test_programs_in_release_are_counted() {
+    use std::os::unix::fs::PermissionsExt;
+    let program = |dir: &Path, name: &str| {
+        write(dir, name, 10);
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    // Two programs and a file that isn't one: a count of 1 or of the
+    // non-programs would both be wrong
     let found = found_in("art_release", |dir| {
         rust_project(dir);
         write(dir, "target/release/notes.d", 10);
-        write(dir, "target/release/app", 10);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let program = dir.join("target/release/app");
-            fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        program(dir, "target/release/app");
+        program(dir, "target/release/tool");
     });
-    assert_eq!(found.found[0].built_programs, 1);
+    let none = found_in("art_release_none", |dir| {
+        rust_project(dir);
+        write(dir, "target/release/notes.d", 10);
+    });
+    assert_eq!(found.found[0].built_programs, 2);
+    assert_eq!(none.found[0].built_programs, 0);
 }
 
 #[test]
@@ -381,4 +391,46 @@ fn prop_lists_exactly_the_build_folders() {
         expected.sort();
         assert_eq!(listed, expected, "seed {}: wrong folders listed", seed);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_unreadable_folders_inside_are_counted() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("art_unreadable");
+    write(&dir, "package.json", 10);
+    write(&dir, "node_modules/a/index.js", 100);
+    write(&dir, "node_modules/locked/secret.js", 100);
+    let files = old_files(&dir);
+    let locked = dir.join("node_modules/locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let found = find(&dir, &files);
+    // Readable again before any assert, so the folder can be cleaned up
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(found.found[0].unreadable, 1);
+    assert_eq!(
+        found.found[0].size.bytes, 100,
+        "what could be read is counted"
+    );
+}
+
+#[test]
+fn test_progress_ends_at_the_number_of_build_folders() {
+    let dir = temp_dir("art_progress");
+    for project in ["a", "b"] {
+        write(&dir, &format!("{}/package.json", project), 10);
+        write(&dir, &format!("{}/node_modules/x", project), 10);
+    }
+    let seen = ProgressSeen::default();
+    find_artifacts(
+        &old_files(&dir),
+        &dir,
+        &[],
+        SystemTime::now(),
+        THRESHOLD,
+        false,
+        &|done, total| seen.report(done, total),
+    );
+    assert_eq!(seen.ended_at(), (2, 2));
 }

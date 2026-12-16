@@ -8,8 +8,9 @@ use flate2::write::DeflateEncoder;
 use std::io::Write;
 use std::path::PathBuf;
 
-/// A minimal zip with `entries` as `(name, content, deflated)`, a comment at
-/// the end like some tools add, and no CRCs (the reader doesn't check them).
+/// A minimal zip with `entries` as `(name, content, deflated)`, an extra
+/// field and a comment on every entry and on the archive, like some tools
+/// add, and no CRCs (the reader doesn't check them).
 fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
@@ -44,9 +45,15 @@ fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
         central.extend((packed.len() as u32).to_le_bytes());
         central.extend((content.len() as u32).to_le_bytes());
         central.extend((name.len() as u16).to_le_bytes());
-        central.extend([0; 12]); // extra, comment, disk, attributes
+        // Lengths that differ, so skipping to the next entry must add both
+        let (central_extra, entry_comment) = (b"yyyy", b"entry note");
+        central.extend((central_extra.len() as u16).to_le_bytes());
+        central.extend((entry_comment.len() as u16).to_le_bytes());
+        central.extend([0; 8]); // disk, attributes
         central.extend(local.to_le_bytes());
         central.extend(name.as_bytes());
+        central.extend(central_extra);
+        central.extend(entry_comment);
     }
     let central_at = out.len() as u32;
     let comment = b"made by a test";
@@ -82,7 +89,7 @@ fn write_docx(dir: &Path, name: &str, body: &str, deflated: bool) -> PathBuf {
     path
 }
 
-const BODY_XML: &str = r#"<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Expe</w:t></w:r><w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:t>riencia</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Rust </w:t></w:r><w:r><w:tab/><w:t>&amp; C&#243;digo&#x21;</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK "mailto:x@y.z"</w:instrText></w:r><w:del><w:r><w:delText>borrado</w:delText></w:r></w:del><w:r><w:br/><w:t>fin</w:t></w:r></w:p>"#;
+const BODY_XML: &str = r#"<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Expe</w:t></w:r><w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:t>riencia</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Rust </w:t></w:r><w:r><w:tab/><w:t>&amp; C&#243;digo&#x21;</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK "mailto:x@y.z"</w:instrText></w:r><w:del><w:r><w:delText>borrado</w:delText></w:r></w:del><w:r><w:br/><w:t>fin</w:t></w:r></w:p><w:p><w:r><w:t>&lt;a&gt; &quot;b&quot; &apos;c&apos;</w:t></w:r></w:p>"#;
 
 #[test]
 fn reads_runs_paragraphs_and_entities_from_stored_and_deflated_files() {
@@ -91,7 +98,7 @@ fn reads_runs_paragraphs_and_entities_from_stored_and_deflated_files() {
         let path = write_docx(&dir, "cv.docx", BODY_XML, deflated);
         assert_eq!(
             docx_text(&path).as_deref(),
-            Some("Experiencia\nRust  & Código! fin\n"),
+            Some("Experiencia\nRust  & Código! fin\n<a> \"b\" 'c'\n"),
             "deflated: {deflated}"
         );
     }
@@ -117,12 +124,18 @@ fn files_that_are_not_a_docx_have_no_text() {
 }
 
 #[test]
-fn a_body_that_expands_past_the_limit_is_refused() {
-    // A few KB on disk that would expand to more than MAX_XML_BYTES.
-    let huge = vec![b' '; MAX_XML_BYTES as usize + 1];
+fn a_body_that_expands_past_64_mb_is_refused_and_a_big_real_one_is_read() {
+    // Written out, not MAX_XML_BYTES: changing the limit must fail this test
+    const LIMIT: usize = 64 * 1024 * 1024;
+    // A few KB on disk that would expand past the limit
+    let huge = vec![b' '; LIMIT + 1];
     let bomb = zip(&[(BODY, &huge, true)]);
     assert!(bomb.len() < 1024 * 1024);
     assert_eq!(zip_entry(&bomb, BODY), None);
+    // A long thesis is a few MB of XML, well under it
+    let big = vec![b' '; 8 * 1024 * 1024];
+    let read = zip_entry(&zip(&[(BODY, &big, true)]), BODY);
+    assert_eq!(read.map(|xml| xml.len()), Some(big.len()));
 }
 
 #[test]
