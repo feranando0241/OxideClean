@@ -1,8 +1,7 @@
 //! Unit tests for `src/core/hash_cache.rs`, loaded there as its `tests` module.
 
 use super::*;
-use crate::core::test_support::temp_dir;
-use std::fs::File;
+use crate::core::test_support::{set_modified, temp_dir};
 use std::time::Duration;
 
 /// A stand-in hash function that records how often it was called.
@@ -31,7 +30,6 @@ fn test_unchanged_file_is_reused_across_runs() {
     let h2 = second
         .get_or_compute(&file, HashKind::Full, counting_hash(&calls))
         .unwrap();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(h1, h2);
     assert_eq!(calls.into_inner(), 1, "second run must not hash again");
@@ -54,12 +52,7 @@ fn test_changed_content_with_restored_mtime_is_rehashed() {
 
     std::thread::sleep(Duration::from_millis(10));
     fs::write(&file, "BBBB").unwrap();
-    File::options()
-        .write(true)
-        .open(&file)
-        .unwrap()
-        .set_modified(mtime)
-        .unwrap();
+    set_modified(&file, mtime);
     assert_eq!(
         fs::metadata(&file).unwrap().modified().unwrap(),
         mtime,
@@ -69,7 +62,6 @@ fn test_changed_content_with_restored_mtime_is_rehashed() {
     let after = cache
         .get_or_compute(&file, HashKind::Full, real_hash)
         .unwrap();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(before, "AAAA");
     assert_eq!(
@@ -106,7 +98,6 @@ fn test_corrupt_or_foreign_cache_is_ignored() {
             content
         );
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -126,7 +117,6 @@ fn test_disabled_cache_never_stores_or_saves() {
         .unwrap();
     cache.save(&cache_file).unwrap();
     let saved = cache_file.exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(calls.into_inner(), 2);
     assert!(!saved);

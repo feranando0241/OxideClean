@@ -53,7 +53,6 @@ fn test_other_spellings_of_a_folder_match_the_scanned_files() {
                 .any(|p| p.ends_with("Photos/2024/a.jpg") && p.starts_with(&folder))
         })
         .collect();
-    fs::remove_dir_all(&root).unwrap();
 
     for (spelling, matched) in spellings.iter().zip(matches) {
         assert!(

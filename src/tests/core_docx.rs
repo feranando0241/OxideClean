@@ -1,9 +1,8 @@
 //! Unit tests for `src/core/docx.rs`, loaded there as its `tests` module.
 
 use super::*;
-use crate::core::models::FileInfo;
 use crate::core::similarity::find_similar_documents;
-use crate::core::test_support::{no_progress, temp_dir};
+use crate::core::test_support::{file_info, no_progress, temp_dir};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use std::io::Write;
@@ -141,9 +140,9 @@ fn a_docx_and_a_text_file_with_the_same_words_score_100() {
         "Ingeniero de software, con experiencia en Rust y sistemas embebidos.",
     )
     .unwrap();
-    let info = |p: &Path| FileInfo::from_metadata(p.to_path_buf(), &fs::metadata(p).unwrap());
 
-    let found = find_similar_documents(&info(&txt), &[info(&docx)], 0.0, &no_progress).unwrap();
+    let found =
+        find_similar_documents(&file_info(&txt), &[file_info(&docx)], 0.0, &no_progress).unwrap();
 
     assert_eq!(found.unreadable, 0);
     assert!(found.matches[0].similarity_percentage >= 99.95);

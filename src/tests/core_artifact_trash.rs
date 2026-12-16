@@ -4,17 +4,13 @@
 
 use super::*;
 use crate::core::artifacts::{ArtifactKind, Artifacts, Confidence, find_artifacts};
-use crate::core::test_support::{fake_trash, no_progress, temp_dir, write};
-use std::fs::{self, File};
+use crate::core::test_support::{
+    DAY, fake_trash, later, no_progress, set_modified, temp_dir, write,
+};
+use std::fs;
 use std::path::PathBuf;
 
-const DAY: Duration = Duration::from_secs(86_400);
 const THRESHOLD: Duration = Duration::from_secs(90 * 86_400);
-
-/// A moment when everything created by a test looks long forgotten.
-fn later() -> SystemTime {
-    SystemTime::now() + DAY * 400
-}
 
 fn list(dir: &Path, excluded: &[PathBuf], every_project: bool) -> Artifacts {
     let files = scan_directory(dir, &no_progress).unwrap();
@@ -31,15 +27,6 @@ fn list(dir: &Path, excluded: &[PathBuf], every_project: bool) -> Artifacts {
 
 fn remove(dir: &Path, selected: &[Artifact]) -> ArtifactTrashReport {
     remove_artifacts(selected, later(), THRESHOLD, &no_progress, &fake_trash(dir))
-}
-
-fn set_modified(path: &Path, when: SystemTime) {
-    File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(when)
-        .unwrap();
 }
 
 fn node_project(dir: &Path) {
@@ -60,7 +47,6 @@ fn test_moves_only_the_build_folder() {
     let rest_kept = ["package.json", "package-lock.json", "src/app.js"]
         .iter()
         .all(|f| dir.join(f).exists());
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!((report.moved, report.moved_bytes), (1, 100));
     assert!(report.skipped.is_empty());
@@ -77,7 +63,6 @@ fn test_what_cant_be_rebuilt_reliably_is_refused_even_if_selected() {
     let found = list(&dir, &[], false);
     let report = remove(&dir, &found.found);
     let kept = dir.join("py/.venv").exists() && dir.join("nolock/node_modules").exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(found.found.len(), 2);
     assert_eq!(report.moved, 0);
@@ -99,7 +84,6 @@ fn test_project_used_after_the_list_is_left_alone() {
     set_modified(&dir.join("src/app.js"), later() - DAY);
     let report = remove(&dir, &found.found);
     let kept = dir.join("node_modules").exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(report.moved, 0);
     assert_eq!(report.skipped[0].1, ArtifactSkip::ProjectInUse);
@@ -130,7 +114,6 @@ fn test_excluded_subfolder_still_counts_as_activity_before_moving() {
     assert_eq!(found.found.len(), 1);
     let report = remove(&dir, &found.found);
     let kept = dir.join("node_modules").exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(report.skipped[0].1, ArtifactSkip::ProjectInUse);
     assert!(kept);
@@ -152,7 +135,6 @@ fn test_build_folder_changed_moments_ago_is_left_alone() {
     // Just past the limit it can go
     set_modified(&inside, later() - Duration::from_secs(11 * 60));
     let quiet = remove(&dir, &found.found);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(recent.skipped[0].1, ArtifactSkip::RecentlyChanged);
     assert_eq!(future.skipped[0].1, ArtifactSkip::RecentlyChanged);
@@ -171,7 +153,6 @@ fn test_anything_that_stops_being_a_build_folder_is_left_alone() {
         fs::remove_file(dir.join(change)).unwrap();
         let report = remove(&dir, &found.found);
         let kept = dir.join("node_modules").exists();
-        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             report.skipped[0].1,
             ArtifactSkip::NoLongerABuildFolder,
@@ -189,7 +170,6 @@ fn test_anything_that_stops_being_a_build_folder_is_left_alone() {
     let found = list(&dir, &[], false);
     fs::remove_file(dir.join("target/CACHEDIR.TAG")).unwrap();
     let report = remove(&dir, &found.found);
-    fs::remove_dir_all(&dir).unwrap();
     assert_eq!(report.skipped[0].1, ArtifactSkip::NoLongerABuildFolder);
 }
 
@@ -205,8 +185,6 @@ fn test_folder_replaced_by_a_symlink_is_left_alone() {
     std::os::unix::fs::symlink(&elsewhere, dir.join("node_modules")).unwrap();
     let report = remove(&dir, &found.found);
     let precious_kept = elsewhere.join("precious.txt").exists();
-    fs::remove_dir_all(&dir).unwrap();
-    fs::remove_dir_all(&elsewhere).unwrap();
 
     assert_eq!(report.skipped[0].1, ArtifactSkip::NoLongerABuildFolder);
     assert!(precious_kept);
@@ -220,7 +198,6 @@ fn test_active_project_chosen_knowingly_can_be_moved() {
     let found = list(&dir, &[], true);
     assert_eq!(found.found[0].state, ProjectState::Active);
     let report = remove(&dir, &found.found);
-    fs::remove_dir_all(&dir).unwrap();
     assert_eq!(report.moved, 1);
 }
 
@@ -237,7 +214,6 @@ fn test_a_failed_move_is_reported_and_the_rest_go_on() {
             fake_trash(&dir)(path)
         }
     });
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(report.moved, 1);
     assert_eq!(
@@ -309,7 +285,6 @@ fn prop_moving_everything_movable_leaves_everything_else_intact() {
 
         let after = snapshot(&dir, &[dir.join(".fake_trash")]);
         let all_gone = movable.iter().all(|p| !p.exists());
-        fs::remove_dir_all(&dir).unwrap();
         assert_eq!(report.moved, movable.len(), "seed {}", seed);
         assert!(all_gone, "seed {}", seed);
         assert!(before == after, "seed {}: something else changed", seed);

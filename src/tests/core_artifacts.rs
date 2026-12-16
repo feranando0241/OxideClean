@@ -2,9 +2,8 @@
 
 use super::*;
 use crate::core::scanner::scan_directory;
-use crate::core::test_support::{Rng, no_progress, random_project, snapshot, temp_dir, write};
+use crate::core::test_support::{DAY, Rng, no_progress, random_project, temp_dir, write};
 
-const DAY: Duration = Duration::from_secs(86_400);
 const THRESHOLD: Duration = Duration::from_secs(90 * 86_400);
 
 /// Scans `dir` with every file made to look untouched for 400 days. No tool
@@ -45,13 +44,11 @@ fn find_every_project(dir: &Path, files: &[FileInfo]) -> Artifacts {
     )
 }
 
-/// Builds a folder with `build`, finds its artifacts and cleans up.
+/// Builds a folder with `build` and finds its artifacts.
 fn found_in(name: &str, build: impl Fn(&Path)) -> Artifacts {
     let dir = temp_dir(name);
     build(&dir);
-    let found = find(&dir, &old_files(&dir));
-    fs::remove_dir_all(&dir).unwrap();
-    found
+    find(&dir, &old_files(&dir))
 }
 
 fn rust_project(dir: &Path) {
@@ -172,7 +169,6 @@ fn test_any_active_file_protects_the_project() {
     let mut files = old_files(&dir);
     files[0].modified = None;
     let no_date = find(&dir, &files);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert!(found.found.is_empty());
     assert_eq!(found.active, 1);
@@ -187,7 +183,6 @@ fn test_recent_git_activity_protects_the_project() {
     write(&dir, ".git/index", 10);
     // Just created, so Git looks used; every scanned file looks long forgotten
     let found = find(&dir, &old_files(&dir));
-    fs::remove_dir_all(&dir).unwrap();
     assert!(found.found.is_empty());
     assert_eq!(found.active, 1);
 
@@ -196,7 +191,6 @@ fn test_recent_git_activity_protects_the_project() {
     rust_project(&dir.join("crates/app"));
     write(&dir, ".git/HEAD", 10);
     let found = find(&dir, &old_files(&dir));
-    fs::remove_dir_all(&dir).unwrap();
     assert_eq!(found.active, 1);
 }
 
@@ -231,7 +225,6 @@ fn test_each_nested_project_is_judged_on_its_own_files() {
         .unwrap()
         .modified = Some(SystemTime::now() - DAY);
     let found = find(&dir, &files);
-    fs::remove_dir_all(&dir).unwrap();
 
     // The outer project is active through server/; client/ is not
     assert_eq!(found.found.len(), 1);
@@ -273,7 +266,6 @@ fn test_excluded_artifacts_are_left_out() {
         true,
         &no_progress,
     );
-    fs::remove_dir_all(&dir).unwrap();
     assert!(found.found.is_empty(), "not even with every project");
 }
 
@@ -301,7 +293,6 @@ fn test_symlinks_are_neither_artifacts_nor_followed() {
         .unwrap();
         symlink(&outside, dir.join("node_modules/link")).unwrap();
     });
-    fs::remove_dir_all(&outside).unwrap();
 
     assert!(linked.found.is_empty());
     assert_eq!(
@@ -336,7 +327,6 @@ fn test_every_project_lists_active_ones_marked_as_such() {
     }
     let every = find_every_project(&dir, &files);
     let default = find(&dir, &files);
-    fs::remove_dir_all(&dir).unwrap();
 
     let state_of = |project: &str| {
         let artifact = every
@@ -364,12 +354,14 @@ fn test_every_project_lists_active_ones_marked_as_such() {
     assert_eq!((default.active, default.not_judged), (1, 1));
 }
 
-/// The promise behind any future cleanup, whatever the project: what gets
-/// listed is exactly the build folders, and removing all of them leaves every
-/// other file untouched, byte for byte.
+/// Whatever the projects, what gets listed is exactly the build folders: no
+/// look-alike is listed and no real build folder is missed. This is the only
+/// guard against false positives: the Trash property test in
+/// core_artifact_trash.rs takes the list as given, and proves that moving it
+/// leaves everything else intact.
 #[cfg(unix)]
 #[test]
-fn prop_removing_what_is_listed_only_removes_build_folders() {
+fn prop_lists_exactly_the_build_folders() {
     for seed in 1..=60 {
         let mut rng = Rng::new(seed);
         let dir = temp_dir(&format!("art_prop_{}", seed));
@@ -382,20 +374,11 @@ fn prop_removing_what_is_listed_only_removes_build_folders() {
                 expected.extend(random_project(&mut rng, &project.join("client")));
             }
         }
-        let before = snapshot(&dir, &expected);
-
         let files = scan_directory(&dir, &no_progress).unwrap();
         let report = find_every_project(&dir, &files);
         let mut listed: Vec<PathBuf> = report.found.iter().map(|a| a.path.clone()).collect();
         listed.sort();
         expected.sort();
         assert_eq!(listed, expected, "seed {}: wrong folders listed", seed);
-
-        for path in &listed {
-            fs::remove_dir_all(path).unwrap();
-        }
-        let after = snapshot(&dir, &[]);
-        fs::remove_dir_all(&dir).unwrap();
-        assert!(before == after, "seed {}: something else changed", seed);
     }
 }

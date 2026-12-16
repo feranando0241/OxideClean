@@ -426,6 +426,8 @@ This project started on 2026-09-24 as one 583-line `main.rs` with four tests. Th
 
 **What I enjoy is thinking things through.** The best moments of this project weren't when something compiled. They were finding out that `fs::rename` overwrites, seeing that the same code that protects projects could target them, and asking what happens if someone loosens a rule. I like programming most when it makes me think about what could go wrong and why a decision is the right one.
 
+**Shipping it felt strange, and nobody said anything.** On 2026-12-09 I pushed the `v0.1.0` tag, and a few minutes later anyone could download the tool. I didn't know how to react. It felt like the first time I put a website online: strange, not just happy. But with that website, the people who asked for it told me they loved it. Here there was nobody on the other side, and I started to wonder whether this was worth anything to anyone but me. What I keep from that day: the silence right after a release isn't a verdict, it only means nobody knows the project exists yet. The tool had already been useful to me that same day, finding my CV saved twice and in two formats. And whether it's useful to others is something to find out by showing it to people, not something to decide alone. If you're reading this before shipping your first project and it feels strange, it felt strange to me too.
+
 **How it was built.** I worked with an AI assistant as a pair programmer: it wrote much of the code with me. The questions, the decisions, and the review and testing of every part were mine, and the ADRs show the reasoning behind each choice.
 
 ---

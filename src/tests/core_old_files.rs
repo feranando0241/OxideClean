@@ -1,10 +1,9 @@
 //! Unit tests for `src/core/old_files.rs`, loaded there as its `tests` module.
 
 use super::*;
-use crate::core::test_support::Rng;
+use crate::core::test_support::{DAY, Rng};
 use std::path::PathBuf;
 
-const DAY: Duration = Duration::from_secs(86_400);
 const THRESHOLD: Duration = Duration::from_secs(180 * 86_400);
 
 /// A fixed "now", so every test sees the same moment.
@@ -161,7 +160,6 @@ fn test_hardlinks_count_once() {
         .map(|name| file(&path(name), 100, Some(400), None, None))
         .collect();
     let found = find_old_files(&files, now(), THRESHOLD);
-    fs::remove_dir_all(&dir).unwrap();
 
     let names: Vec<&str> = found.forgotten.iter().map(|f| f.file.name()).collect();
     assert_eq!(

@@ -29,15 +29,7 @@ fn repeated_words_weigh_more_but_logarithmically() {
     assert_eq!(w["nodo"], 1.0);
 }
 
-use crate::core::test_support::{no_progress, temp_dir};
-use std::path::Path;
-
-/// Writes `text` to `dir/name` and returns its `FileInfo`.
-fn doc(dir: &Path, name: &str, text: &str) -> FileInfo {
-    let path = dir.join(name);
-    fs::write(&path, text).unwrap();
-    FileInfo::from_metadata(path.clone(), &fs::metadata(&path).unwrap())
-}
+use crate::core::test_support::{doc, no_progress, temp_dir};
 
 #[test]
 fn short_and_accented_stopwords_are_dropped() {

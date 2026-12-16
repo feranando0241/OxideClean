@@ -25,7 +25,6 @@ fn test_scan_records_modified_and_accessed_times() {
         .unwrap();
 
     let files = scan_directory(&dir, &no_progress).unwrap();
-    fs::remove_dir_all(&dir).unwrap();
 
     // Within a second: some file systems store coarser timestamps
     let close = |a: Option<SystemTime>, b: SystemTime| {
@@ -58,7 +57,6 @@ fn test_scan_loose_files_stays_in_the_folder() {
         .into_iter()
         .map(|f| f.path)
         .collect();
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(names, vec![dir.join("a.txt")]);
 }
 
