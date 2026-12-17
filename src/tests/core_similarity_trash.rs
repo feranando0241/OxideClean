@@ -2,18 +2,11 @@
 //! `tests` module. Moves go to a fake Trash inside the test folder.
 
 use super::*;
-use crate::core::test_support::{fake_trash, no_progress, temp_dir};
-use std::fs::{self, File, FileTimes};
+use crate::core::test_support::{doc, fake_trash, no_progress, set_modified, temp_dir};
+use std::fs;
 use std::time::{Duration, SystemTime};
 
 const CV: &str = "ingeniero software rust sistemas embebidos sensores arduino";
-
-/// Writes `text` to `dir/name` and returns its `FileInfo`.
-fn doc(dir: &Path, name: &str, text: &str) -> FileInfo {
-    let path = dir.join(name);
-    fs::write(&path, text).unwrap();
-    FileInfo::from_metadata(path.clone(), &fs::metadata(&path).unwrap())
-}
 
 #[test]
 fn every_group_keeps_a_file_that_was_not_chosen() {
@@ -104,11 +97,6 @@ fn nothing_moves_when_either_file_changed_or_the_text_differs() {
     let date = file
         .modified
         .unwrap_or(SystemTime::UNIX_EPOCH + Duration::from_secs(1));
-    File::options()
-        .write(true)
-        .open(&file.path)
-        .unwrap()
-        .set_times(FileTimes::new().set_modified(date))
-        .unwrap();
+    set_modified(&file.path, date);
     assert_eq!(check(&kept, &file), SameTextSkip::NoLongerSameText);
 }

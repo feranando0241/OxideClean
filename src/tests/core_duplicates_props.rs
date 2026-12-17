@@ -144,7 +144,6 @@ fn prop_detection_matches_brute_force_with_and_without_cache() {
         let warm = HashCache::load(&cache_file);
         let warm_found = found_groups(&find_exact_duplicates(&files, &warm, &no_progress));
 
-        fs::remove_dir_all(&dir).unwrap();
         let _ = fs::remove_file(&cache_file);
 
         assert_eq!(
@@ -211,7 +210,6 @@ fn prop_removal_never_loses_content() {
                 .all(|(_, c)| c.paths.iter().all(|p| p.path.exists()))
         });
         let duplicates_left = expected_groups(&dir);
-        fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(
             duplicates_left, should_remain,

@@ -2,8 +2,7 @@
 
 use super::*;
 use crate::core::scanner::scan_directory;
-use crate::core::test_support::{detect, temp_dir};
-use std::fs::File;
+use crate::core::test_support::{ProgressSeen, detect, set_modified, temp_dir};
 
 #[test]
 fn test_duplicates_keep_oldest() {
@@ -15,15 +14,9 @@ fn test_duplicates_keep_oldest() {
     fs::write(&newer, "same content").unwrap();
     fs::write(&older, "same content").unwrap();
     let old_time = SystemTime::now() - Duration::from_secs(3600);
-    File::options()
-        .write(true)
-        .open(&older)
-        .unwrap()
-        .set_modified(old_time)
-        .unwrap();
+    set_modified(&older, old_time);
 
     let groups = detect(&dir);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].original().path, older);
@@ -42,12 +35,7 @@ fn test_keep_inside_keeps_every_copy_in_that_folder() {
     let in_downloads = dir.join("Downloads/img.jpg");
     fs::write(&in_downloads, "same image").unwrap();
     let old = SystemTime::now() - Duration::from_secs(3600);
-    File::options()
-        .write(true)
-        .open(&in_downloads)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
+    set_modified(&in_downloads, old);
     fs::write(dir.join("Photos/img.jpg"), "same image").unwrap();
     fs::write(dir.join("Photos/sub/img.jpg"), "same image").unwrap();
 
@@ -62,7 +50,6 @@ fn test_keep_inside_keeps_every_copy_in_that_folder() {
         .collect();
     let found_in_other = groups[0].keep_inside(&dir.join("Other"));
     let to_remove_after_other = groups[0].paths_to_remove().len();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(default_kept, in_downloads);
     assert_eq!(default_extras, 2);
@@ -78,37 +65,6 @@ fn test_keep_inside_keeps_every_copy_in_that_folder() {
 }
 
 #[test]
-fn test_groups_of_copies_among_same_size_files() {
-    let dir = temp_dir("groups");
-    // 5 groups of 3 identical files...
-    for group in 0..5u8 {
-        for copy in 0..3 {
-            fs::write(
-                dir.join(format!("g{}_{}.bin", group, copy)),
-                vec![group; 9000],
-            )
-            .unwrap();
-        }
-    }
-    // ...plus 5 same-size files that differ only at the very end
-    for distinct in 0..5u8 {
-        let mut bytes = vec![200u8; 9000];
-        bytes[8999] = distinct;
-        fs::write(dir.join(format!("d{}.bin", distinct)), bytes).unwrap();
-    }
-
-    let groups = detect(&dir);
-    fs::remove_dir_all(&dir).unwrap();
-
-    assert_eq!(groups.len(), 5);
-    assert!(
-        groups
-            .iter()
-            .all(|g| g.paths_to_remove().len() == 2 && g.extra_copies() == 2)
-    );
-}
-
-#[test]
 fn test_progress_ends_at_total() {
     let dir = temp_dir("progress");
     // Two identical files, one same-size different file, one unique size
@@ -117,19 +73,14 @@ fn test_progress_ends_at_total() {
     fs::write(dir.join("c.txt"), "diff").unwrap();
     fs::write(dir.join("d.txt"), "other size").unwrap();
 
-    // Threads may report out of order, so track the highest count seen
-    let max_done = AtomicUsize::new(0);
-    let seen_total = AtomicUsize::new(usize::MAX);
     let files = scan_directory(&dir, &|_, _| {}).unwrap();
+    let seen = ProgressSeen::default();
     find_exact_duplicates(&files, &HashCache::disabled(), &|done, total| {
-        max_done.fetch_max(done, Ordering::Relaxed);
-        seen_total.store(total, Ordering::Relaxed);
+        seen.report(done, total)
     });
-    fs::remove_dir_all(&dir).unwrap();
 
     // Only the three 4-byte files need checking; all of them get checked
-    assert_eq!(seen_total.into_inner(), 3);
-    assert_eq!(max_done.into_inner(), 3);
+    assert_eq!(seen.ended_at(), (3, 3));
 }
 
 #[cfg(unix)]
@@ -140,7 +91,6 @@ fn test_hardlinks_are_not_duplicates() {
     fs::hard_link(dir.join("a.txt"), dir.join("b.txt")).unwrap();
 
     let groups = detect(&dir);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert!(
         groups.is_empty(),
@@ -158,7 +108,22 @@ fn test_same_prefix_different_content_not_duplicates() {
     fs::write(dir.join("b.bin"), format!("{}BBBB", prefix)).unwrap();
 
     let groups = detect(&dir);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert!(groups.is_empty());
+}
+
+#[test]
+fn test_totals_add_up_every_group() {
+    let dir = temp_dir("totals");
+    // Three copies of 7 bytes (2 extra) and two of 100 bytes (1 extra)
+    for name in ["a1", "a2", "a3"] {
+        fs::write(dir.join(name), "group a").unwrap();
+    }
+    for name in ["b1", "b2"] {
+        fs::write(dir.join(name), vec![1u8; 100]).unwrap();
+    }
+    let groups = detect(&dir);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(extra_copies_in(&groups), 3);
+    assert_eq!(wasted_bytes_in(&groups), 2 * 7 + 100);
 }

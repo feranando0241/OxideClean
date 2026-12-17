@@ -27,7 +27,6 @@ fn test_parallel_hashing_matches_sequential() {
 
     let mut sequential = hash_in_parallel(&files, 1, &HashCache::disabled(), &|| {});
     let mut parallel = hash_in_parallel(&files, 4, &HashCache::disabled(), &|| {});
-    fs::remove_dir_all(&dir).unwrap();
 
     // Same hashes no matter how many threads, just in a different order
     sequential.sort_by(|a, b| a.0.path.cmp(&b.0.path));
@@ -52,7 +51,6 @@ fn test_prefix_hash_only_reads_the_first_4_kb() {
         prefix_hash(&dir.join("a.bin")).unwrap() == prefix_hash(&dir.join("b.bin")).unwrap();
     let same_full =
         full_hash(&dir.join("a.bin")).unwrap() == full_hash(&dir.join("b.bin")).unwrap();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert!(same_prefix && !same_full);
 }
@@ -66,5 +64,4 @@ fn test_hash_format_matches_known_sha256() {
     let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
     assert_eq!(full_hash(&path).unwrap(), expected);
     assert_eq!(prefix_hash(&path).unwrap(), expected);
-    fs::remove_dir_all(&dir).unwrap();
 }

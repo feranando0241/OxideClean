@@ -4,14 +4,9 @@
 
 use super::*;
 use crate::core::scanner::scan_directory;
-use crate::core::test_support::{no_progress, temp_dir, write};
-use std::fs::File;
-
-const DAY: Duration = Duration::from_secs(86_400);
-
-fn later() -> SystemTime {
-    SystemTime::now() + DAY * 400
-}
+use crate::core::test_support::{
+    DAY, ProgressSeen, later, no_progress, set_modified, temp_dir, write,
+};
 
 fn at(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(secs)
@@ -30,8 +25,9 @@ fn fake(path: PathBuf, size: u64) -> FileInfo {
     }
 }
 
-fn skip_of(plan: &OrganizePlan, path: &Path) -> Option<MoveSkip> {
-    plan.skipped
+/// Why `path` was skipped, in a plan's or a report's `skipped` list.
+fn skip_of(skipped: &[(PathBuf, MoveSkip)], path: &Path) -> Option<MoveSkip> {
+    skipped
         .iter()
         .find(|(p, _)| p == path)
         .map(|(_, s)| s.clone())
@@ -77,10 +73,14 @@ fn test_size_boundaries() {
             later(),
         )
     };
-    assert_eq!(folder(MB - 1).as_deref(), Some("Under 1 MB"));
-    assert_eq!(folder(MB).as_deref(), Some("1 MB to 100 MB"));
-    assert_eq!(folder(100 * MB).as_deref(), Some("100 MB to 1 GB"));
-    assert_eq!(folder(GB).as_deref(), Some("Over 1 GB"));
+    // Written out, not the code's MB: changing that constant must fail here
+    const MIB: u64 = 1_048_576;
+    assert_eq!(folder(MIB - 1).as_deref(), Some("Under 1 MB"));
+    assert_eq!(folder(MIB).as_deref(), Some("1 MB to 100 MB"));
+    assert_eq!(folder(100 * MIB - 1).as_deref(), Some("1 MB to 100 MB"));
+    assert_eq!(folder(100 * MIB).as_deref(), Some("100 MB to 1 GB"));
+    assert_eq!(folder(1024 * MIB - 1).as_deref(), Some("100 MB to 1 GB"));
+    assert_eq!(folder(1024 * MIB).as_deref(), Some("Over 1 GB"));
 }
 
 #[test]
@@ -100,7 +100,6 @@ fn test_only_loose_visible_files_are_planned() {
     write(&dir, "project/src/main.rs", 10);
     let plan = plan(&dir, OrganizeBy::Type);
     let planned: Vec<_> = plan.moves.iter().map(|m| m.to.clone()).collect();
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(planned, vec![dir.join("Images/photo.png")]);
 }
 
@@ -109,11 +108,14 @@ fn test_moves_and_second_run_plans_nothing() {
     let dir = temp_dir("org_twice");
     fs::write(dir.join("notes.txt"), b"keep me").unwrap();
     write(&dir, "song.mp3", 10);
-    let report = apply_plan(&plan(&dir, OrganizeBy::Type), later(), &no_progress);
+    let seen = ProgressSeen::default();
+    let report = apply_plan(&plan(&dir, OrganizeBy::Type), later(), &|done, total| {
+        seen.report(done, total)
+    });
     let content = fs::read(dir.join("Documents/notes.txt")).unwrap();
     let again = plan(&dir, OrganizeBy::Type);
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(report.moved.len(), 2);
+    assert_eq!(seen.ended_at(), (2, 2));
     assert!(report.skipped.is_empty());
     assert_eq!(content, b"keep me");
     assert!(again.moves.is_empty() && again.skipped.is_empty());
@@ -126,12 +128,11 @@ fn test_never_overwrites_a_file_already_there() {
     fs::create_dir(dir.join("Documents")).unwrap();
     fs::write(dir.join("Documents/a.txt"), b"old").unwrap();
     let plan = plan(&dir, OrganizeBy::Type);
-    let skip = skip_of(&plan, &dir.join("a.txt"));
+    let skip = skip_of(&plan.skipped, &dir.join("a.txt"));
     let both = (
         fs::read(dir.join("a.txt")).unwrap(),
         fs::read(dir.join("Documents/a.txt")).unwrap(),
     );
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(skip, Some(MoveSkip::DestinationExists));
     assert_eq!(both, (b"new".to_vec(), b"old".to_vec()));
 }
@@ -146,7 +147,6 @@ fn test_destination_taken_after_planning_is_not_overwritten() {
     let report = apply_plan(&plan, later(), &no_progress);
     let kept = fs::read(dir.join("Documents/a.txt")).unwrap();
     let source_kept = dir.join("a.txt").exists();
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(
         report.skipped,
         vec![(dir.join("a.txt"), MoveSkip::DestinationExists)]
@@ -162,7 +162,7 @@ fn test_names_differing_only_in_case_collide() {
     let plan = plan_organize(&root, &files, OrganizeBy::Type, later());
     assert_eq!(plan.moves.len(), 1);
     assert_eq!(
-        skip_of(&plan, &root.join("a.jpg")),
+        skip_of(&plan.skipped, &root.join("a.jpg")),
         Some(MoveSkip::SameDestination)
     );
 }
@@ -191,14 +191,13 @@ fn test_downloads_in_progress_are_left_alone() {
     let files = scan_directory(&dir, &no_progress).unwrap();
     // Judged from the real now: fresh.pdf arrived moments ago
     let plan = plan_organize(&dir, &files, OrganizeBy::Type, SystemTime::now());
-    let _ = fs::remove_dir_all(&dir);
     assert!(plan.moves.is_empty());
     assert_eq!(
-        skip_of(&plan, &dir.join("movie.mp4.crdownload")),
+        skip_of(&plan.skipped, &dir.join("movie.mp4.crdownload")),
         Some(MoveSkip::InProgress)
     );
     assert_eq!(
-        skip_of(&plan, &dir.join("fresh.pdf")),
+        skip_of(&plan.skipped, &dir.join("fresh.pdf")),
         Some(MoveSkip::InProgress)
     );
 }
@@ -212,15 +211,9 @@ fn test_file_changed_after_planning_stays() {
     let plan = plan(&dir, OrganizeBy::Type);
     write(&dir, "grown.txt", 20);
     fs::remove_file(dir.join("gone.txt")).unwrap();
-    File::options()
-        .write(true)
-        .open(dir.join("retouched.txt"))
-        .unwrap()
-        .set_modified(at(1_000_000_000))
-        .unwrap();
+    set_modified(&dir.join("retouched.txt"), at(1_000_000_000));
     let report = apply_plan(&plan, later(), &no_progress);
     let still_there = dir.join("grown.txt").exists() && dir.join("retouched.txt").exists();
-    let _ = fs::remove_dir_all(&dir);
     assert!(report.moved.is_empty());
     assert_eq!(report.skipped.len(), 3);
     assert!(
@@ -246,7 +239,6 @@ fn test_one_failure_does_not_stop_the_rest() {
         }
     });
     let a_kept = dir.join("a.txt").exists();
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(
         report.moved,
         vec![(dir.join("b.txt"), dir.join("Documents/b.txt"))]
@@ -333,7 +325,6 @@ fn test_files_without_words_stay_where_they_are() {
     write(&dir, "notas.txt", 10);
     write(&dir, "proyecto final.key", 10);
     let plan = plan(&dir, OrganizeBy::Words);
-    let _ = fs::remove_dir_all(&dir);
     let planned: Vec<_> = plan.moves.iter().map(|m| m.to.clone()).collect();
     assert_eq!(planned, vec![dir.join("Projects/proyecto final.key")]);
     assert!(plan.skipped.is_empty());
@@ -346,7 +337,6 @@ fn test_log_appends_every_run_relative_to_the_folder() {
     append_log(&dir, &[(dir.join("b.csv"), dir.join("CSV/b.csv"))]).unwrap();
     let text = fs::read_to_string(dir.join(LOG_NAME)).unwrap();
     let count = logged_moves(&dir).unwrap();
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(text, "a.pdf\tPDF/a.pdf\nb.csv\tCSV/b.csv\n");
     assert_eq!(count, 2);
 }
@@ -366,15 +356,16 @@ fn test_undo_puts_everything_back_and_tidies_up() {
     fs::create_dir(dir.join("Audio")).unwrap();
     write(&dir, "Audio/mine.mp3", 10); // was there before: Audio/ must stay
     organize(&dir);
-    let report = undo_organize(&dir, &no_progress).unwrap();
+    let seen = ProgressSeen::default();
+    let report = undo_organize(&dir, &|done, total| seen.report(done, total)).unwrap();
     let content = fs::read(dir.join("notes.txt")).unwrap();
+    assert_eq!(seen.ended_at(), (2, 2));
     let state = (
         dir.join("song.mp3").exists(),
         dir.join("Documents").exists(),
         dir.join("Audio/mine.mp3").exists(),
         dir.join(LOG_NAME).exists(),
     );
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(report.moved.len(), 2);
     assert!(report.skipped.is_empty());
     assert_eq!(content, b"keep me");
@@ -396,29 +387,20 @@ fn test_undo_never_overwrites_and_keeps_what_it_could_not_undo() {
         fs::read(dir.join("Documents/a.txt")).unwrap(),
     );
     let log = fs::read_to_string(dir.join(LOG_NAME)).unwrap();
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(
         report.moved,
         vec![(dir.join("Documents/b.txt"), dir.join("b.txt"))]
     );
     assert_eq!(
-        skip_of_report(&report, &dir.join("Documents/a.txt")),
+        skip_of(&report.skipped, &dir.join("Documents/a.txt")),
         Some(MoveSkip::DestinationExists)
     );
     assert_eq!(
-        skip_of_report(&report, &dir.join("Documents/c.txt")),
+        skip_of(&report.skipped, &dir.join("Documents/c.txt")),
         Some(MoveSkip::Gone)
     );
     assert_eq!(a, (b"new file, same name".to_vec(), b"organized".to_vec()));
     assert_eq!(log, "a.txt\tDocuments/a.txt\nc.txt\tDocuments/c.txt\n");
-}
-
-fn skip_of_report(report: &MoveReport, path: &Path) -> Option<MoveSkip> {
-    report
-        .skipped
-        .iter()
-        .find(|(p, _)| p == path)
-        .map(|(_, s)| s.clone())
 }
 
 #[test]
@@ -437,8 +419,6 @@ fn test_undo_ignores_edited_lines_that_leave_the_folder() {
     fs::write(dir.join(LOG_NAME), lines.join("\n")).unwrap();
     let report = undo_organize(&dir, &no_progress).unwrap();
     let untouched = dir.join("Docs/x.txt").exists() && outside.join("secret.txt").exists();
-    let _ = fs::remove_dir_all(&dir);
-    let _ = fs::remove_dir_all(&outside);
     assert!(report.moved.is_empty());
     assert_eq!(report.skipped.len(), lines.len());
     assert!(
@@ -455,7 +435,51 @@ fn test_no_log_means_nothing_to_undo() {
     let dir = temp_dir("org_undo_none");
     let count = logged_moves(&dir).unwrap();
     let undo = undo_organize(&dir, &no_progress);
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(count, 0);
     assert_eq!(undo.unwrap_err().kind(), io::ErrorKind::NotFound);
+}
+
+#[test]
+fn test_files_changed_minutes_ago_are_left_alone() {
+    let dir = temp_dir("org_minutes");
+    write(&dir, "report.pdf", 10);
+    let files = scan_directory(&dir, &no_progress).unwrap();
+    let in_minutes = |n: u64| SystemTime::now() + Duration::from_secs(n * 60);
+    // Saved 9 minutes ago: inside the 10-minute margin, it may still be written
+    let soon = plan_organize(&dir, &files, OrganizeBy::Type, in_minutes(9));
+    let quiet = plan_organize(&dir, &files, OrganizeBy::Type, in_minutes(11));
+    assert_eq!(
+        skip_of(&soon.skipped, &dir.join("report.pdf")),
+        Some(MoveSkip::InProgress)
+    );
+    assert_eq!(quiet.moves.len(), 1);
+}
+
+/// `year_of` against the calendar counted day by day, 1970 to 2400: every
+/// leap rule (4, 100 and 400) and every New Year's and leap day on the way.
+#[test]
+fn test_year_of_matches_the_calendar_every_day() {
+    let leap = |y: i64| (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let mut day = 0;
+    for year in 1970..2400 {
+        for _ in 0..if leap(year) { 366 } else { 365 } {
+            // Noon, so no day is judged at its edge
+            assert_eq!(
+                year_of(at(day * 86_400 + 43_200)),
+                Some(year),
+                "day {}",
+                day
+            );
+            day += 1;
+        }
+    }
+}
+
+#[test]
+fn test_unreadable_log_is_an_error_not_nothing_to_undo() {
+    let dir = temp_dir("org_log_unreadable");
+    // There, but not readable as text: saying "nothing to undo" would hide
+    // the moves it holds
+    fs::create_dir(dir.join(LOG_NAME)).unwrap();
+    assert!(logged_moves(&dir).is_err());
 }

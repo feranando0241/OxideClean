@@ -1,7 +1,7 @@
 //! Unit tests for `src/core/scanner.rs`, loaded there as its `tests` module.
 
 use super::*;
-use crate::core::test_support::{no_progress, temp_dir};
+use crate::core::test_support::{no_progress, temp_dir, write};
 use std::fs::{File, FileTimes};
 use std::time::{Duration, SystemTime};
 
@@ -25,7 +25,6 @@ fn test_scan_records_modified_and_accessed_times() {
         .unwrap();
 
     let files = scan_directory(&dir, &no_progress).unwrap();
-    fs::remove_dir_all(&dir).unwrap();
 
     // Within a second: some file systems store coarser timestamps
     let close = |a: Option<SystemTime>, b: SystemTime| {
@@ -45,6 +44,11 @@ fn test_should_ignore_directory() {
     assert!(should_ignore_directory(".cache"));
     assert!(!should_ignore_directory("photos"));
     assert!(!should_ignore_directory("documents"));
+    // The rules beyond the list: any hidden folder, and environment suffixes
+    for name in [".secreta", "mi_venv", "app-venv", "informe-env", "Foo.app"] {
+        assert!(should_ignore_directory(name), "'{}' was scanned", name);
+    }
+    assert!(!should_ignore_directory("."), "the folder itself");
 }
 
 #[test]
@@ -58,7 +62,6 @@ fn test_scan_loose_files_stays_in_the_folder() {
         .into_iter()
         .map(|f| f.path)
         .collect();
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(names, vec![dir.join("a.txt")]);
 }
 
@@ -71,4 +74,15 @@ fn test_files_are_ignored_by_extension_not_by_name() {
     for name in ["o", "class", "pyc", "pyo"] {
         assert!(!should_ignore_file(name), "'{}' was ignored", name);
     }
+}
+
+#[test]
+fn test_subfolders_offered_are_visible_and_sorted() {
+    let dir = temp_dir("scan_subfolders");
+    for folder in ["b", "a", ".hidden", "node_modules"] {
+        fs::create_dir(dir.join(folder)).unwrap();
+    }
+    write(&dir, "file.txt", 1);
+    let offered = list_accessible_subdirectories(&dir).unwrap();
+    assert_eq!(offered, vec![dir.join("a"), dir.join("b")]);
 }

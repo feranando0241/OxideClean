@@ -2,16 +2,90 @@
 
 use crate::core::duplicates::hash_cache::HashCache;
 use crate::core::duplicates::{DuplicateGroup, find_exact_duplicates};
+use crate::core::models::FileInfo;
 use crate::core::scanner::scan_directory;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// A test's temp directory, deleted when it goes out of scope: also when an
+/// assert fails, so no test leaves folders behind.
+pub struct TempDir(PathBuf);
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 /// Creates an empty, unique temp directory for a test.
-pub fn temp_dir(name: &str) -> PathBuf {
+pub fn temp_dir(name: &str) -> TempDir {
     let dir = std::env::temp_dir().join(format!("oxide_clean_{}_{}", name, std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    dir
+    TempDir(dir)
+}
+
+pub const DAY: Duration = Duration::from_secs(86_400);
+
+/// A moment when every file a test creates looks long untouched. No tool
+/// can set a ctime back, so tests judge real files from far in the future.
+pub fn later() -> SystemTime {
+    SystemTime::now() + DAY * 400
+}
+
+/// Sets the modification time of the file at `path`.
+pub fn set_modified(path: &Path, when: SystemTime) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+/// The `FileInfo` of a file on disk, as a scan records it.
+pub fn file_info(path: &Path) -> FileInfo {
+    FileInfo::from_metadata(path.to_path_buf(), &fs::metadata(path).unwrap())
+}
+
+/// Writes `text` to `dir/name` and returns its `FileInfo`.
+pub fn doc(dir: &Path, name: &str, text: &str) -> FileInfo {
+    let path = dir.join(name);
+    fs::write(&path, text).unwrap();
+    file_info(&path)
+}
+
+/// Watches the progress a function reports, from any thread, to check that
+/// it ends at its own total. Pass it as `&|done, total| seen.report(done, total)`.
+#[derive(Default)]
+pub struct ProgressSeen(std::sync::Mutex<(usize, usize)>);
+
+impl ProgressSeen {
+    pub fn report(&self, done: usize, total: usize) {
+        let mut seen = self.0.lock().unwrap();
+        // Threads may report out of order: keep the highest count
+        seen.0 = seen.0.max(done);
+        seen.1 = total;
+    }
+
+    /// `(highest count reported, last total reported)`.
+    pub fn ended_at(&self) -> (usize, usize) {
+        *self.0.lock().unwrap()
+    }
 }
 
 /// A progress callback that ignores progress.

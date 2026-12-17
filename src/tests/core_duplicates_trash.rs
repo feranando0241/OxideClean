@@ -5,8 +5,10 @@ use crate::core::duplicates::find_exact_duplicates;
 use crate::core::duplicates::hash_cache::HashKind;
 use crate::core::duplicates::hashing::{full_hash, prefix_hash};
 use crate::core::scanner::scan_directory;
-use crate::core::test_support::{detect, fake_trash, no_progress, temp_dir};
-use std::fs::{self, File};
+use crate::core::test_support::{
+    ProgressSeen, detect, fake_trash, no_progress, set_modified, temp_dir,
+};
+use std::fs;
 
 #[test]
 fn test_trash_moves_verified_copies_and_keeps_originals() {
@@ -19,12 +21,10 @@ fn test_trash_moves_verified_copies_and_keeps_originals() {
     fs::write(dir.join("e_copy.bin"), vec![9u8; 5000]).unwrap();
 
     let groups = detect(&dir);
-    let max_done = AtomicUsize::new(0);
+    let seen = ProgressSeen::default();
     let report = remove_duplicates(
         &groups,
-        &|done, _| {
-            max_done.fetch_max(done, Ordering::Relaxed);
-        },
+        &|done, total| seen.report(done, total),
         &fake_trash(&dir),
     );
 
@@ -34,7 +34,6 @@ fn test_trash_moves_verified_copies_and_keeps_originals() {
         .flat_map(|g| g.paths_to_remove())
         .all(|d| !d.path.exists());
     let in_fake_trash = fs::read_dir(dir.join(".fake_trash")).unwrap().count();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(groups.len(), 2);
     assert_eq!(report.moved, 3);
@@ -42,7 +41,7 @@ fn test_trash_moves_verified_copies_and_keeps_originals() {
     assert!(report.failed.is_empty());
     assert!(originals_kept && copies_gone);
     assert_eq!(in_fake_trash, 3);
-    assert_eq!(max_done.into_inner(), 5, "every involved file is verified");
+    assert_eq!(seen.ended_at(), (5, 5), "every involved file is verified");
 }
 
 #[test]
@@ -63,7 +62,6 @@ fn test_trash_reports_removal_failures_and_continues() {
         }
     };
     let report = remove_duplicates(&groups, &no_progress, &flaky);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(report.moved, 1);
     assert_eq!(report.failed.len(), 1);
@@ -86,7 +84,6 @@ fn test_trash_skips_group_when_kept_copy_changed() {
 
     let report = remove_duplicates(&groups, &no_progress, &fake_trash(&dir));
     let duplicate_still_there = groups[0].paths_to_remove()[0].path.exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(report.moved, 0);
     assert_eq!(report.failed.len(), 1);
@@ -105,12 +102,7 @@ fn test_hardlinked_copy_is_removed_with_all_its_paths() {
     let keep = dir.join("a_keep.txt");
     fs::write(&keep, "same bytes").unwrap();
     let old = SystemTime::now() - Duration::from_secs(3600);
-    File::options()
-        .write(true)
-        .open(&keep)
-        .unwrap()
-        .set_modified(old)
-        .unwrap();
+    set_modified(&keep, old);
     fs::write(dir.join("b_copy.txt"), "same bytes").unwrap();
     fs::hard_link(dir.join("b_copy.txt"), dir.join("c_link_to_copy.txt")).unwrap();
 
@@ -127,7 +119,6 @@ fn test_hardlinked_copy_is_removed_with_all_its_paths() {
     let report = remove_duplicates(&groups, &no_progress, &fake_trash(&dir));
     let copy_paths_gone =
         !dir.join("b_copy.txt").exists() && !dir.join("c_link_to_copy.txt").exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert!(copy_paths_gone, "every path to the copy must be removed");
     assert_eq!(report.moved, 2);
@@ -160,7 +151,6 @@ fn test_poisoned_cache_cannot_cause_a_deletion() {
     // ...but deletion re-reads the disk and refuses to move the different file
     let report = remove_duplicates(&groups, &no_progress, &fake_trash(&dir));
     let both_still_there = original.exists() && different.exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(report.moved, 0);
     assert_eq!(report.failed.len(), 1);

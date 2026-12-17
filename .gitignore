@@ -1,1 +1,3 @@
 /target
+# cargo-mutants results (docs/adr/0009-mutation-testing.md)
+mutants.out*/

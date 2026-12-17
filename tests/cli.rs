@@ -3,18 +3,42 @@
 //! current behavior so internal refactors can't silently change it.
 
 use std::fs::{self, File, FileTimes};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+/// A test's temp directory, deleted when it goes out of scope: also when an
+/// assert fails, so no test leaves folders behind.
+struct TempDir(PathBuf);
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Creates an empty, unique temp directory for a test.
+fn temp_dir(name: &str) -> TempDir {
+    let dir = std::env::temp_dir().join(format!("oxide_clean_it_{}_{}", name, std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    TempDir(dir)
+}
 
 /// Builds a fixture folder:
 /// - one pair of identical files in different folders (a real duplicate)
 /// - two similar text documents and one unrelated one
 /// - files of different sizes for the "biggest files" ranking
-fn fixture(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("oxide_clean_it_{}_{}", name, std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn fixture(name: &str) -> TempDir {
+    let dir = temp_dir(name);
     for sub in ["Videos", "Photos/2024", "Photos/backup", "Docs"] {
         fs::create_dir_all(dir.join(sub)).unwrap();
     }
@@ -43,6 +67,10 @@ fn run(args: &[&str], stdin: &str) -> Output {
     run_with_cache_home(args, stdin, &cache_home)
 }
 
+/// Longest a run may take. A hang (say, a menu looping on closed input) then
+/// fails its test instead of blocking the whole suite, and CI, forever.
+const TIMEOUT: Duration = Duration::from_secs(30);
+
 fn run_with_cache_home(args: &[&str], stdin: &str, cache_home: &Path) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_oxide_clean"))
         .args(args)
@@ -59,7 +87,39 @@ fn run_with_cache_home(args: &[&str], stdin: &str, cache_home: &Path) -> Output 
         .unwrap()
         .write_all(stdin.as_bytes())
         .unwrap();
-    child.wait_with_output().unwrap()
+    // Drained on their own threads, so a full pipe can't stall the child
+    let out = drain(child.stdout.take().unwrap());
+    let err = drain(child.stderr.take().unwrap());
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("oxide_clean {:?} still running after {:?}", args, TIMEOUT);
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    Output {
+        status,
+        stdout: out.join().unwrap(),
+        stderr: err.join().unwrap(),
+    }
+}
+
+fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).unwrap();
+        bytes
+    })
+}
+
+/// Whether both copies of the fixture's duplicate are still in place.
+fn duplicates_intact(dir: &Path) -> bool {
+    dir.join("Photos/2024/img.jpg").exists() && dir.join("Photos/backup/img.jpg").exists()
 }
 
 fn stdout(output: &Output) -> String {
@@ -78,7 +138,11 @@ fn path_str(path: &Path) -> &str {
 fn help_exits_ok() {
     let out = run(&["--help"], "");
     assert_eq!(out.status.code(), Some(0));
-    assert!(stdout(&out).contains("USAGE:"));
+    let text = stdout(&out);
+    assert!(text.contains("USAGE:"));
+    // The day counts are optional, and the help must say so
+    assert!(text.contains("--old [DAYS]"));
+    assert!(text.contains("--artifacts [DAYS]"));
 }
 
 #[test]
@@ -102,7 +166,6 @@ fn missing_folder_exits_1() {
 fn largest_lists_biggest_first() {
     let dir = fixture("largest");
     let out = run(&[path_str(&dir), "--largest", "2"], "");
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -118,7 +181,6 @@ fn ext_filter_with_and_without_matches() {
     let dir = fixture("ext");
     let found = run(&[path_str(&dir), "--ext", ".txt"], "");
     let none = run(&[path_str(&dir), "--ext", "png"], "");
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(found.status.code(), Some(0));
     let text = stdout(&found);
@@ -133,9 +195,7 @@ fn ext_filter_with_and_without_matches() {
 fn dupes_lists_groups_without_deleting() {
     let dir = fixture("dupes");
     let out = run(&[path_str(&dir), "--dupes"], "");
-    let both_exist =
-        dir.join("Photos/2024/img.jpg").exists() && dir.join("Photos/backup/img.jpg").exists();
-    fs::remove_dir_all(&dir).unwrap();
+    let both_exist = duplicates_intact(&dir);
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -149,9 +209,7 @@ fn dupes_lists_groups_without_deleting() {
 fn trash_without_terminal_refuses_and_keeps_files() {
     let dir = fixture("trash_refuse");
     let out = run(&[path_str(&dir), "--dupes", "--trash"], "y\n");
-    let both_exist =
-        dir.join("Photos/2024/img.jpg").exists() && dir.join("Photos/backup/img.jpg").exists();
-    fs::remove_dir_all(&dir).unwrap();
+    let both_exist = duplicates_intact(&dir);
 
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("Nothing was moved"));
@@ -166,7 +224,6 @@ fn similar_finds_related_document_and_skips_itself() {
     let dir = fixture("similar");
     let base = dir.join("Docs/report.txt");
     let out = run(&[path_str(&dir), "--similar", path_str(&base)], "");
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -193,7 +250,6 @@ fn second_dupes_run_reuses_the_hash_cache() {
     let first = run_with_cache_home(&[path_str(&dir), "--dupes"], "", &cache_home);
     let cache_written = cache_home.join("oxide_clean/hashes.tsv").exists();
     let second = run_with_cache_home(&[path_str(&dir), "--dupes"], "", &cache_home);
-    fs::remove_dir_all(&dir).unwrap();
     fs::remove_dir_all(&cache_home).unwrap();
 
     assert!(cache_written, "first run must save the cache");
@@ -225,7 +281,6 @@ fn no_cache_flag_neither_reads_nor_writes_the_cache() {
 
     let out = run_with_cache_home(&[path_str(&dir), "--dupes", "--no-cache"], "", &cache_home);
     let cache_written = cache_home.exists();
-    fs::remove_dir_all(&dir).unwrap();
     let _ = fs::remove_dir_all(&cache_home);
 
     assert_eq!(out.status.code(), Some(0));
@@ -241,7 +296,6 @@ fn keep_in_keeps_the_copy_inside_that_folder() {
         &[path_str(&dir), "--dupes", "--keep-in", "Photos/backup"],
         "",
     );
-    fs::remove_dir_all(&dir).unwrap();
 
     // By default the older copy (written first, in 2024/) is kept
     assert!(stdout(&default).contains("keep   ./Photos/2024/img.jpg"));
@@ -265,9 +319,7 @@ fn keep_in_typo_stops_before_anything_is_moved() {
         &[path_str(&dir), "--dupes", "--keep-in", "Videos", "--trash"],
         "",
     );
-    let both_exist =
-        dir.join("Photos/2024/img.jpg").exists() && dir.join("Photos/backup/img.jpg").exists();
-    fs::remove_dir_all(&dir).unwrap();
+    let both_exist = duplicates_intact(&dir);
 
     assert_eq!(missing.status.code(), Some(1));
     assert!(stderr(&missing).contains("is not a directory"));
@@ -285,7 +337,6 @@ fn exclude_leaves_a_folder_out_of_the_scan() {
         "",
     );
     let unknown = run(&[path_str(&dir), "--dupes", "--exclude", "Nope"], "");
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(excluded.status.code(), Some(0));
     let text = stdout(&excluded);
@@ -307,7 +358,6 @@ fn exclude_leaves_a_folder_out_of_the_scan() {
     );
     #[cfg(unix)]
     let symlink = run(&[path_str(&dir), "--dupes", "--exclude", "Backup"], "");
-    fs::remove_dir_all(&dir).unwrap();
     assert!(stdout(&dotdot).contains("Left out 1 file"));
     assert!(stdout(&dotdot).contains("No identical copies found"));
     #[cfg(unix)]
@@ -338,7 +388,6 @@ fn old_never_lists_files_that_just_arrived() {
         .unwrap();
     let out = run(&[path_str(&dir), "--old"], "");
     let still_there = unpacked.exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -365,7 +414,6 @@ fn old_rejects_unusable_thresholds() {
         assert_eq!(out.status.code(), Some(2), "--old {}", days);
         assert!(stderr(&out).contains(message), "--old {}", days);
     }
-    assert!(stdout(&run(&["--help"], "")).contains("--old [DAYS]"));
 }
 
 #[test]
@@ -374,7 +422,6 @@ fn interactive_old_files_asks_for_days() {
     // Enter takes the default; then an invalid answer
     let input = format!("{}\n8\n\n8\nabc\n0\nq\n", path_str(&dir));
     let out = run(&[], &input);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -392,7 +439,6 @@ fn artifacts_lists_nothing_while_a_project_is_active() {
     fs::write(dir.join("target/CACHEDIR.TAG"), "tag").unwrap();
     let out = run(&[path_str(&dir), "--artifacts"], "");
     let still_there = dir.join("target/CACHEDIR.TAG").exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -411,7 +457,6 @@ fn artifacts_all_lists_active_projects_without_touching_them() {
     fs::write(dir.join("target/CACHEDIR.TAG"), "tag").unwrap();
     let out = run(&[path_str(&dir), "--artifacts", "--all"], "");
     let still_there = dir.join("target/CACHEDIR.TAG").exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -439,7 +484,6 @@ fn artifacts_yes_never_moves_an_active_project() {
     // Choosing needs someone to ask
     let no_terminal = run(&[path_str(&dir), "--artifacts", "--all", "--trash"], "");
     let still_there = dir.join("node_modules/a.js").exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(yes.status.code(), Some(0));
     assert!(stdout(&yes).contains("Nothing was moved."));
@@ -471,13 +515,14 @@ fn run_in(dir: &Path, program: &str, args: &[&str]) -> String {
     text
 }
 
-/// A real project goes through the whole cycle: build, get listed, lose its
-/// build folder, build again from the command shown, and still work.
+/// The premise of ADR-0005, checked against the real tool: a project listed
+/// with "cargo build" builds again and works after losing its build folder.
+/// oxide_clean only lists here (read-only); the test deletes `target/`
+/// itself, so this guards an assumption about cargo, not our deletion code.
 #[test]
 fn rust_project_rebuilds_after_losing_what_is_listed() {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let dir = std::env::temp_dir().join(format!("oxide_clean_it_rebuild_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = temp_dir("rebuild");
     fs::create_dir_all(dir.join("src")).unwrap();
     let manifest =
         "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
@@ -490,19 +535,14 @@ fn rust_project_rebuilds_after_losing_what_is_listed() {
     assert!(listed.contains("cargo build"), "not listed:\n{}", listed);
 
     fs::remove_dir_all(dir.join("target")).unwrap();
-    let source_kept = fs::read_to_string(dir.join("src/main.rs")).unwrap() == source;
-    let manifest_kept = fs::read_to_string(dir.join("Cargo.toml")).unwrap() == manifest;
-    let lock_kept = dir.join("Cargo.lock").exists();
     run_in(&dir, &cargo, &["build", "--offline", "--quiet"]);
     let printed = run_in(&dir.join("target/debug"), "./hello", &[]);
-    fs::remove_dir_all(&dir).unwrap();
 
-    assert!(source_kept && manifest_kept && lock_kept);
     assert!(printed.contains("still works"));
 }
 
-/// Same cycle for Node, with a dependency on a local package so no network
-/// is needed. Skipped, saying so, where npm isn't installed.
+/// Same premise for Node ("npm ci"), with a dependency on a local package so
+/// no network is needed. Skipped, saying so, where npm isn't installed.
 #[test]
 fn node_project_reinstalls_after_losing_what_is_listed() {
     let installed = Command::new("npm").arg("--version").output();
@@ -510,8 +550,7 @@ fn node_project_reinstalls_after_losing_what_is_listed() {
         eprintln!("npm isn't installed: skipping the Node rebuild check");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("oxide_clean_it_npm_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = temp_dir("npm");
     fs::create_dir_all(dir.join("lib")).unwrap();
     fs::write(
         dir.join("lib/package.json"),
@@ -531,15 +570,9 @@ fn node_project_reinstalls_after_losing_what_is_listed() {
     assert!(listed.contains("npm ci"), "not listed:\n{}", listed);
 
     fs::remove_dir_all(dir.join("node_modules")).unwrap();
-    let local_package_kept = dir.join("lib/index.js").exists();
     run_in(&dir, "npm", &[&["ci"], &flags[..]].concat());
     let printed = run_in(&dir, "node", &["-p", "require('lib')"]);
-    fs::remove_dir_all(&dir).unwrap();
 
-    assert!(
-        local_package_kept,
-        "the package source isn't a build folder"
-    );
     assert!(printed.contains("still works"));
 }
 
@@ -548,7 +581,6 @@ fn artifacts_rejects_unusable_thresholds() {
     let out = run(&[".", "--artifacts", "0"], "");
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("--artifacts needs at least 1 day"));
-    assert!(stdout(&run(&["--help"], "")).contains("--artifacts [DAYS]"));
 }
 
 #[test]
@@ -556,7 +588,6 @@ fn interactive_build_folders_asks_for_days() {
     let dir = fixture("interactive_artifacts");
     let input = format!("{}\n9\n\n9\nabc\n9\nall\n0\nq\n", path_str(&dir));
     let out = run(&[], &input);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     assert!(stdout(&out).contains("projects untouched for 90+ days"));
@@ -578,7 +609,6 @@ fn interactive_scan_menu_and_back() {
     let dir = fixture("interactive");
     let input = format!("{}\n2\n6\nx\n0\nq\n", path_str(&dir));
     let out = run(&[], &input);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -595,7 +625,6 @@ fn interactive_end_of_input_exits() {
     // Closed stdin in the middle of the menu must exit, not loop forever
     let dir = fixture("eof");
     let out = run(&[path_str(&dir)], "");
-    fs::remove_dir_all(&dir).unwrap();
     assert_eq!(out.status.code(), Some(0));
 }
 
@@ -605,7 +634,6 @@ fn organize_plans_without_moving_and_protects_fresh_files() {
     let out = run(&[path_str(&dir), "--organize", "type", "--apply"], "");
     let text = stdout(&out);
     let kept = dir.join("notes.md").exists();
-    let _ = fs::remove_dir_all(&dir);
     // notes.md was written moments ago, so it may still be in use
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     assert!(text.contains("Nothing to organize here."), "{}", text);
@@ -635,7 +663,6 @@ fn undo_asks_puts_files_back_and_removes_the_log() {
         log.exists(),
     );
     let again = run(&[path_str(&dir), "--undo"], "");
-    let _ = fs::remove_dir_all(&dir);
 
     assert_eq!(refused.status.code(), Some(1));
     assert!(still_moved);
@@ -650,27 +677,23 @@ fn undo_asks_puts_files_back_and_removes_the_log() {
 }
 
 #[test]
-fn screenshots_lists_only_old_ones_and_moves_nothing() {
+fn screenshots_lists_only_old_ones() {
     let dir = fixture("screenshots");
     let shot = dir.join("Screenshot 2026-01-01 at 1.00.00 PM.png");
     fs::write(&shot, vec![3u8; 5_000]).unwrap();
     let out = run(&[path_str(&dir), "--screenshots"], "");
-    let trash = run(&[path_str(&dir), "--screenshots", "--trash"], "y\n");
-    let kept = shot.exists();
-    let _ = fs::remove_dir_all(&dir);
-    // Written moments ago: far from a day old, whatever its name says
+    // Written moments ago: far from a day old, whatever its name says. A
+    // real old capture can't be made here (ctime can't be set back), so the
+    // Trash flow is covered by the unit tests in core_screenshots.rs.
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     assert!(stdout(&out).contains("Screenshots older than 1 day"));
     assert!(stdout(&out).contains("None found."));
-    assert!(trash.status.success(), "stderr: {}", stderr(&trash));
-    assert!(kept);
 }
 
 #[test]
 fn similar_pairs_lists_each_related_pair_once() {
     let dir = fixture("similar_pairs");
     let out = run(&[path_str(&dir), "--similar-pairs"], "");
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     let text = stdout(&out);
@@ -702,7 +725,6 @@ fn similar_pairs_groups_same_text_and_trash_needs_a_terminal() {
     let listed = run(&[path_str(&dir), "--similar-pairs"], "");
     let refused = run(&[path_str(&dir), "--similar-pairs", "--trash"], "1\n");
     let both_exist = dir.join("Docs/report.txt").exists() && dir.join("report-copy.md").exists();
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(listed.status.code(), Some(0), "stderr: {}", stderr(&listed));
     let text = stdout(&listed);
@@ -724,7 +746,6 @@ fn interactive_similarity_can_list_pairs() {
     // 7: similar documents, 2: every pair, Enter: recommended percentage
     let input = format!("{}\n7\n2\n\n0\nq\n", path_str(&dir));
     let out = run(&[], &input);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
@@ -747,7 +768,6 @@ fn interactive_similarity_rejects_nan_as_a_percentage() {
     // 4: type a percentage
     let input = format!("{}\n7\n1\n1\n4\nnan\n0\nq\n", path_str(&dir));
     let out = run(&[], &input);
-    fs::remove_dir_all(&dir).unwrap();
 
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);

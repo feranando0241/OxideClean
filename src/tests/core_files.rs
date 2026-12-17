@@ -6,31 +6,50 @@ fn file(path: &str, size_bytes: u64) -> FileInfo {
     FileInfo::from_path(PathBuf::from(path), size_bytes)
 }
 
-#[test]
-fn test_queries() {
-    let files = vec![
+/// Two reports whose names differ only in case, and a photo.
+fn sample() -> Vec<FileInfo> {
+    vec![
         file("a/report.PDF", 10),
         file("b/report.pdf", 30),
         file("b/photo.jpg", 20),
-    ];
+    ]
+}
 
-    let top: Vec<u64> = get_top_largest(&files, 2)
+#[test]
+fn test_top_largest_biggest_first() {
+    let top: Vec<u64> = get_top_largest(&sample(), 2)
         .iter()
         .map(|f| f.size_bytes)
         .collect();
     assert_eq!(top, vec![30, 20]);
+}
 
-    assert_eq!(filter_by_extension(&files, ".pdf").len(), 2);
+#[test]
+fn test_extension_filter_ignores_case() {
+    assert_eq!(filter_by_extension(&sample(), ".pdf").len(), 2);
+}
+
+#[test]
+fn test_documents_by_extension_but_not_office_lock_files() {
+    let files = sample();
     assert!(is_document(&files[0]) && !is_document(&files[2]));
-    let docx = |name: &str| FileInfo::from_path(PathBuf::from(name), 1);
-    assert!(is_document(&docx("/cv/resume.docx")));
-    assert!(!is_document(&docx("/cv/~$resume.docx")), "Office lock file");
+    assert!(is_document(&file("/cv/resume.docx", 1)));
+    assert!(
+        !is_document(&file("/cv/~$resume.docx", 1)),
+        "Office lock file"
+    );
+}
 
-    let same_name = find_same_name_files(&files);
+#[test]
+fn test_same_name_ignores_case() {
+    let same_name = find_same_name_files(&sample());
     assert_eq!(same_name.len(), 1);
     assert_eq!(same_name[0].shared_name, "report.pdf");
+}
 
-    let folders = group_by_folder(&files);
+#[test]
+fn test_group_by_folder() {
+    let folders = group_by_folder(&sample());
     assert_eq!(folders[&PathBuf::from("b")].len(), 2);
 }
 
@@ -137,4 +156,10 @@ fn newest_is_the_one_modified_last_and_only_if_it_is_alone() {
     );
     assert!(newest(&[&old, &undated]).is_none(), "a file without a date");
     assert!(newest(&[]).is_none());
+}
+
+#[test]
+fn test_total_size_adds_every_file() {
+    assert_eq!(total_size(&sample()), 60);
+    assert_eq!(total_size(&[]), 0);
 }
