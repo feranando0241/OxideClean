@@ -194,6 +194,25 @@ fn test_folder_replaced_by_a_symlink_is_left_alone() {
     assert!(precious_kept);
 }
 
+#[cfg(unix)]
+#[test]
+fn test_project_replaced_by_a_link_does_not_reach_another_project() {
+    let (dir, elsewhere) = (temp_dir("at_project"), temp_dir("at_project_elsewhere"));
+    node_project(&dir.join("app"));
+    node_project(&elsewhere);
+    let found = list(&dir, &[], false);
+    fs::remove_dir_all(dir.join("app")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.join("app")).unwrap();
+
+    let report = remove(&dir, &found.found);
+
+    assert!(
+        elsewhere.join("node_modules").exists(),
+        "it reached outside"
+    );
+    assert_eq!(report.skipped[0].1, ArtifactSkip::NoLongerABuildFolder);
+}
+
 #[test]
 fn test_active_project_chosen_knowingly_can_be_moved() {
     let dir = temp_dir("at_active");
@@ -231,6 +250,7 @@ fn test_only_the_clear_cut_case_moves_without_being_chosen() {
     let artifact = |kind, state, confidence, built_programs| Artifact {
         project: PathBuf::from("p"),
         path: PathBuf::from("p/x"),
+        id: None,
         kind,
         size: Default::default(),
         unreadable: 0,

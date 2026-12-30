@@ -73,6 +73,37 @@ pub fn plural(n: usize, singular: &str, plural: &str) -> String {
     format!("{} {}", n, if n == 1 { singular } else { plural })
 }
 
+/// Text that comes from the disk (names, paths, the system's messages), safe
+/// to print: what a terminal would obey instead of showing is written out,
+/// like `\u{1b}` or `\n`. Otherwise a name could erase its own line, draw a
+/// false one, or read backwards, and the user would confirm something else.
+pub fn safe(text: &str) -> String {
+    // Marks and overrides of the writing direction, and invisible characters:
+    // not control characters, but they make one name look like another
+    let deceives = |c: char| {
+        matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    text.chars().fold(String::new(), |mut out, c| {
+        if c.is_control() || deceives(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+        out
+    })
+}
+
+/// A path, safe to print.
+pub fn full_path(path: &Path) -> String {
+    safe(&path.to_string_lossy())
+}
+
+/// The name of a file, safe to print.
+pub fn name_of(file: &FileInfo) -> String {
+    safe(file.name())
+}
+
 /// Truncates a string to the given maximum character count, appending '…' if cut.
 pub fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
@@ -87,8 +118,8 @@ pub fn truncate(s: &str, max: usize) -> String {
 pub fn relative(path: &Path, root: &Path) -> String {
     match path.strip_prefix(root) {
         Ok(rel) if rel.as_os_str().is_empty() => "(this folder)".to_string(),
-        Ok(rel) => format!("./{}", rel.display()),
-        Err(_) => path.display().to_string(),
+        Ok(rel) => format!("./{}", full_path(rel)),
+        Err(_) => full_path(path),
     }
 }
 

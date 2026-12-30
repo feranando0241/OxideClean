@@ -676,6 +676,30 @@ fn undo_asks_puts_files_back_and_removes_the_log() {
     assert!(stdout(&again).contains("Nothing to undo"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_linked_organize_log_stops_everything_before_any_move() {
+    let dir = fixture("organize_linked_log");
+    let outside = temp_dir("organize_linked_log_outside");
+    let victim = outside.join("shell_config");
+    fs::write(&victim, "export A=1\n").unwrap();
+    let log = dir.join(".oxide_clean_organize.tsv");
+    std::os::unix::fs::symlink(&victim, log).unwrap();
+
+    for action in [&["--organize", "type", "--apply"][..], &["--undo"]] {
+        let out = run(&[&[path_str(&dir)], action, &["--yes"]].concat(), "");
+        assert_eq!(out.status.code(), Some(1), "{:?}", action);
+        assert!(
+            stderr(&out).contains("isn't a regular file"),
+            "{:?}",
+            action
+        );
+        // Not even a plan: it stopped before reading the folder
+        assert!(!stdout(&out).contains("organize"), "{}", stdout(&out));
+    }
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "export A=1\n");
+}
+
 #[test]
 fn screenshots_lists_only_old_ones() {
     let dir = fixture("screenshots");
@@ -773,4 +797,62 @@ fn interactive_similarity_rejects_nan_as_a_percentage() {
     let text = stdout(&out);
     assert!(text.contains("Not a number, using 30%"), "{}", text);
     assert!(!text.contains("NaN"), "{}", text);
+}
+
+/// A name can hold codes a terminal obeys: erase the line, go back to its
+/// start, begin a new one, or show text backwards. What the user reads before
+/// confirming must be what will happen, so every screen has to defuse them.
+#[cfg(unix)]
+#[test]
+fn hostile_names_cannot_control_the_terminal() {
+    let dir = temp_dir("hostile_names");
+    // Erases its own line; draws a false one; reads backwards after "photo"
+    let folder = dir.join("sub\u{1b}[2K\r\nkeep   FAKE");
+    fs::create_dir(&folder).unwrap();
+    let text = "ingeniero software rust sistemas embebidos sensores arduino";
+    for name in [
+        "a\u{1b}[2K\r\nkeep   FAKE.txt",
+        "photo\u{202e}gnp.txt",
+        "b.x\u{1b}[31m",
+    ] {
+        fs::write(dir.join(name), text).unwrap();
+        fs::write(folder.join(name), text).unwrap();
+    }
+    let clean = |out: &Output, what: &str| {
+        for shown in [stdout(out), stderr(out)] {
+            for (n, line) in shown.lines().enumerate() {
+                let bad = |c: char| c.is_control() || c == '\u{202e}';
+                assert!(!line.contains(bad), "{what}, line {n}: {line:?}");
+                assert!(!line.starts_with("keep   FAKE"), "{what}: forged line");
+            }
+        }
+    };
+    let photo = dir.join("photo\u{202e}gnp.txt");
+    for action in [
+        &["--largest"][..],
+        &["--ext", "txt"],
+        &["--dupes"],
+        &["--same-name"],
+        &["--old"],
+        &["--organize", "type"],
+        &["--similar-pairs"],
+        &["--similar", path_str(&photo)],
+    ] {
+        let out = run(&[&[path_str(&dir)], action].concat(), "");
+        // It did list them (nothing here is old enough for --old)
+        let listed = stdout(&out).contains("photo") || action == ["--old"];
+        assert!(listed, "{action:?}: {}{}", stdout(&out), stderr(&out));
+        clean(&out, &format!("{action:?}"));
+    }
+    // The menu: every file, the folders, and picking a document to compare;
+    // then a hostile folder itself
+    let menu = run(&[path_str(&dir)], "1\n4\n7\n\n1\n\n0\n");
+    for screen in ["All files in", "Folders in", "Picked: ", "similar to"] {
+        assert!(stdout(&menu).contains(screen), "{}", stdout(&menu));
+    }
+    clean(&menu, "menu");
+    clean(&run(&[path_str(&folder)], "0\n"), "menu in the folder");
+    clean(&run(&[path_str(&folder), "--undo"], ""), "undo");
+    let missing = folder.join("missing");
+    clean(&run(&[path_str(&missing), "--dupes"], ""), "error");
 }

@@ -5,6 +5,7 @@ use crate::core::Progress;
 use crate::core::artifacts::{
     Artifact, ProjectState, activity_by_folder, candidates_in, measure, project_state,
 };
+use crate::core::models::FileId;
 use crate::core::scanner::scan_directory;
 use crate::core::trash::{TrashOutcome, attempt_each, move_to_trash};
 use std::path::Path;
@@ -85,6 +86,11 @@ fn recheck(artifact: &Artifact, now: SystemTime, threshold: Duration) -> Result<
     });
     if recently_changed {
         return Err(ArtifactSkip::RecentlyChanged);
+    }
+    // Last, since measuring takes a while: the project's own folder may now be
+    // a link to another project, with a build folder just as valid
+    if FileId::of(&artifact.path) != artifact.id {
+        return Err(ArtifactSkip::NoLongerABuildFolder);
     }
     Ok(measured.size.bytes)
 }

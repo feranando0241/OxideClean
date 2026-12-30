@@ -8,7 +8,8 @@ use crate::core::duplicates::{
 };
 use crate::ui::input::{confirm, is_one_of, pick, read_line_from_user, resolve_user_folder};
 use crate::ui::style::{
-    bold, dim, error, format_size, green, header, hint, plural, prompt, red, relative, rule, yellow,
+    bold, dim, error, format_size, green, header, hint, name_of, plural, prompt, red, relative,
+    rule, yellow,
 };
 use std::path::Path;
 
@@ -45,7 +46,7 @@ fn print_group(root: &Path, number: usize, group: &DuplicateGroup) {
         bold(&format!("Group {}", number)),
         dim(&format!(
             "{} · {} each · {} can be freed",
-            group.original().name(),
+            name_of(group.original()),
             format_size(group.file_size),
             format_size(group.wasted_bytes())
         ))

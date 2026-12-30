@@ -2,7 +2,7 @@
 //! `tests` module. Moves go to a fake Trash inside the test folder.
 
 use super::*;
-use crate::core::test_support::{doc, fake_trash, no_progress, set_modified, temp_dir};
+use crate::core::test_support::{doc, fake_trash, file_info, no_progress, set_modified, temp_dir};
 use std::fs;
 use std::time::{Duration, SystemTime};
 
@@ -99,4 +99,30 @@ fn nothing_moves_when_either_file_changed_or_the_text_differs() {
         .unwrap_or(SystemTime::UNIX_EPOCH + Duration::from_secs(1));
     set_modified(&file.path, date);
     assert_eq!(check(&kept, &file), SameTextSkip::NoLongerSameText);
+}
+
+#[cfg(unix)]
+#[test]
+fn kept_folder_replaced_by_a_link_to_the_file_protects_the_file() {
+    let dir = temp_dir("same_text_swap");
+    let when = SystemTime::now() - Duration::from_secs(3600);
+    let [kept, file] = ["old", "new"].map(|folder| {
+        let folder = dir.join(folder);
+        fs::create_dir(&folder).unwrap();
+        let path = doc(&folder, "cv.txt", CV).path;
+        // Same size and date in both, as `cp -p` leaves them
+        set_modified(&path, when);
+        file_info(&path)
+    });
+    fs::remove_dir_all(dir.join("old")).unwrap();
+    std::os::unix::fs::symlink(dir.join("new"), dir.join("old")).unwrap();
+    let moves = [SameTextMove {
+        file: file.clone(),
+        kept: kept.clone(),
+    }];
+
+    let report = remove_same_text(&moves, &no_progress, &fake_trash(&dir));
+
+    assert!(file.path.exists(), "the last copy was moved");
+    assert_eq!(report.skipped[0].1, SameTextSkip::KeptChanged(kept.path));
 }

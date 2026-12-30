@@ -11,6 +11,7 @@ use crate::ui::organize::{
 };
 use crate::ui::progress::with_spinner;
 use crate::ui::style::hint;
+use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -23,6 +24,11 @@ pub fn handle_organize(
     apply: bool,
     assume_yes: bool,
 ) -> Result<(), AppError> {
+    if apply {
+        // Before anything moves: with a log that can't be used, the moves
+        // would be left without an undo
+        logged_moves(root).map_err(|source| unreadable_log(root, source))?;
+    }
     let files = scan_loose_files(root).map_err(AppError::Scan)?;
     let plan = plan_organize(root, &files, by, SystemTime::now());
     print_plan(root, &plan, by);
@@ -56,12 +62,7 @@ pub fn handle_organize(
 /// Puts back every file the log of `root` records, after a y/N question
 /// unless `assume_yes`.
 pub fn handle_undo(root: &Path, assume_yes: bool) -> Result<(), AppError> {
-    let log = root.join(LOG_NAME);
-    let unreadable = |source| AppError::UnreadableFile {
-        path: log.clone(),
-        source,
-    };
-    let count = logged_moves(root).map_err(unreadable)?;
+    let count = logged_moves(root).map_err(|source| unreadable_log(root, source))?;
     if count == 0 {
         println!("Nothing to undo: no files were organized in this folder.\n");
         return Ok(());
@@ -73,7 +74,14 @@ pub fn handle_undo(root: &Path, assume_yes: bool) -> Result<(), AppError> {
     let report = with_spinner("Putting files back", "files", |progress| {
         undo_organize(root, progress)
     })
-    .map_err(unreadable)?;
+    .map_err(|source| unreadable_log(root, source))?;
     print_undo_report(root, &report);
     all_moved(report.skipped.len())
+}
+
+fn unreadable_log(root: &Path, source: io::Error) -> AppError {
+    AppError::UnreadableFile {
+        path: root.join(LOG_NAME),
+        source,
+    }
 }

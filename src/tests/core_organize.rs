@@ -12,13 +12,13 @@ fn at(secs: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(secs)
 }
 
-fn plan(dir: &Path, by: OrganizeBy) -> OrganizePlan {
+pub(super) fn plan(dir: &Path, by: OrganizeBy) -> OrganizePlan {
     let files = scan_directory(dir, &no_progress).unwrap();
     plan_organize(dir, &files, by, later())
 }
 
 /// A file that only exists in memory, for cases a disk can't hold.
-fn fake(path: PathBuf, size: u64) -> FileInfo {
+pub(super) fn fake(path: PathBuf, size: u64) -> FileInfo {
     FileInfo {
         modified: Some(at(1_700_000_000)),
         ..FileInfo::from_path(path, size)
@@ -26,7 +26,7 @@ fn fake(path: PathBuf, size: u64) -> FileInfo {
 }
 
 /// Why `path` was skipped, in a plan's or a report's `skipped` list.
-fn skip_of(skipped: &[(PathBuf, MoveSkip)], path: &Path) -> Option<MoveSkip> {
+pub(super) fn skip_of(skipped: &[(PathBuf, MoveSkip)], path: &Path) -> Option<MoveSkip> {
     skipped
         .iter()
         .find(|(p, _)| p == path)
@@ -165,22 +165,6 @@ fn test_names_differing_only_in_case_collide() {
         skip_of(&plan.skipped, &root.join("a.jpg")),
         Some(MoveSkip::SameDestination)
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn test_non_utf8_name_is_kept_exactly() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-    let root = PathBuf::from("/nonexistent_oxide_root");
-    let name = OsStr::from_bytes(b"caf\xe9.txt");
-    let plan = plan_organize(
-        &root,
-        &[fake(root.join(name), 1)],
-        OrganizeBy::Type,
-        later(),
-    );
-    assert_eq!(plan.moves[0].to, root.join("Documents").join(name));
 }
 
 #[test]
@@ -342,7 +326,7 @@ fn test_log_appends_every_run_relative_to_the_folder() {
 }
 
 /// Organizes `dir` by type for real and logs it, as `--apply` does.
-fn organize(dir: &Path) -> MoveReport {
+pub(super) fn organize(dir: &Path) -> MoveReport {
     let report = apply_plan(&plan(dir, OrganizeBy::Type), later(), &no_progress);
     append_log(dir, &report.moved).unwrap();
     report
