@@ -65,6 +65,7 @@ OPTIONS:
     --exclude <FOLDER>     Leave FOLDER out of the scan (can be repeated)
     --no-cache             Don't reuse or save file hashes between runs
     -h, --help             Show this help
+    -V, --version          Show the version
 
 FOLDER can be relative to PATH (e.g. --keep-in Photos) or a full path.
 
@@ -156,6 +157,7 @@ pub enum Command {
     /// No arguments: the classic interactive menus.
     Interactive,
     Help,
+    Version,
     /// Scan `path`; run `action` and exit, or open the action menu when `None`.
     Run {
         path: String,
@@ -180,6 +182,9 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         let flag = arg.as_str();
         if matches!(flag, "-h" | "--help") {
             return Ok(Command::Help);
+        }
+        if matches!(flag, "-V" | "--version") {
+            return Ok(Command::Version);
         }
         if let Some(new_action) = action_for(flag, &mut iter)? {
             if action.is_some() {

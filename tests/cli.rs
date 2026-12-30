@@ -135,6 +135,14 @@ fn path_str(path: &Path) -> &str {
 }
 
 #[test]
+fn version_is_the_one_in_cargo_toml() {
+    let out = run(&["--version"], "");
+    assert_eq!(out.status.code(), Some(0));
+    let expected = concat!("oxide_clean ", env!("CARGO_PKG_VERSION"), "\n");
+    assert_eq!(stdout(&out), expected);
+}
+
+#[test]
 fn help_exits_ok() {
     let out = run(&["--help"], "");
     assert_eq!(out.status.code(), Some(0));

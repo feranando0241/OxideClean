@@ -91,6 +91,7 @@ oxide_clean ~/Documents --similar thesis.pdf --threshold 50
 oxide_clean ~/Documents --similar-pairs      # every pair of similar documents (e.g. versions of a CV)
 oxide_clean ~/Documents --similar-pairs --trash   # ...and choose copies with the same text to move
 oxide_clean --help
+oxide_clean --version
 ```
 
 - `--dupes` on its own never deletes anything.
@@ -402,7 +403,7 @@ This project started on 2026-09-24 as one 583-line `main.rs` with four tests. Th
 | | First commit (`f142952`) | Now |
 |---|---|---|
 | Rust code | 1,550 lines in 6 files | ~13,300 lines in 66 files |
-| Tests | 4 | 196, including property and end-to-end tests, checked by mutation testing |
+| Tests | 4 | 197, including property and end-to-end tests, checked by mutation testing |
 | Recorded decisions | none | 9 ADRs in `docs/adr/` |
 | Moving files to the Trash | the first file found was kept, the first error stopped everything, nothing was checked again | listed first, confirmed, re-checked on disk right before acting, every skip explained |
 
@@ -437,6 +438,12 @@ What stayed with me is that even something that works and is tested can keep imp
 **Shipping it felt strange, and nobody said anything.** On 2026-12-09 I pushed the `v0.1.0` tag, and a few minutes later anyone could download the tool. I didn't know how to react. It felt like the first time I put a website online: strange, not just happy. But with that website, the people who asked for it told me they loved it. Here there was nobody on the other side, and I started to wonder whether this was worth anything to anyone but me. What I keep from that day: the silence right after a release isn't a verdict, it only means nobody knows the project exists yet. The tool had already been useful to me that same day, finding my CV saved twice and in two formats. And whether it's useful to others is something to find out by showing it to people, not something to decide alone. If you're reading this before shipping your first project and it feels strange, it felt strange to me too.
 
 **How it was built.** I worked with an AI assistant as a pair programmer: it wrote much of the code with me. The questions, the decisions, and the review and testing of every part were mine, and the ADRs show the reasoning behind each choice.
+
+---
+
+## Security
+
+To report a problem in private, and for what the tool promises even with a folder prepared by someone else, see [SECURITY.md](SECURITY.md).
 
 ---
 

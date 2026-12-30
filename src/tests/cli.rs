@@ -27,6 +27,8 @@ fn dupes(trash: bool, assume_yes: bool, keep_in: Option<&str>) -> Option<Action>
 fn test_valid_commands() {
     assert_eq!(parse(""), Ok(Command::Interactive));
     assert_eq!(parse("~/Downloads --help"), Ok(Command::Help));
+    assert_eq!(parse("--version"), Ok(Command::Version));
+    assert_eq!(parse("-V"), Ok(Command::Version));
     assert_eq!(parse("."), run(".", None));
     assert_eq!(parse(". --largest"), run(".", Some(Action::Largest(10))));
     assert_eq!(parse(". --largest 3"), run(".", Some(Action::Largest(3))));

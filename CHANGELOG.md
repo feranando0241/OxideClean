@@ -24,6 +24,11 @@ move to the Trash on a folder you received from someone.
 - **File names can't control the terminal.** Codes hidden in a name could
   erase or fake lines of a list. They are now shown as text, like `\u{1b}`.
 
+### Added
+
+- `--version` (`-V`) shows which version you have. 0.1.0 doesn't know it.
+- `SECURITY.md`: how to report a problem in private.
+
 ### Fixed
 
 - Organize leaves alone files whose name its log can't hold (tabs, line
