@@ -466,4 +466,9 @@ fn test_unreadable_log_is_an_error_not_nothing_to_undo() {
     // the moves it holds
     fs::create_dir(dir.join(LOG_NAME)).unwrap();
     assert!(logged_moves(&dir).is_err());
+
+    // A regular file that can't be read as text: a damaged log
+    let dir = temp_dir("undo_damaged");
+    fs::write(dir.join(LOG_NAME), b"caf\xe9.txt\tDocuments/caf\xe9.txt\n").unwrap();
+    assert!(logged_moves(&dir).is_err());
 }
