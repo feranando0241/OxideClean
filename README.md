@@ -193,7 +193,7 @@ Hardlinks (several paths to the same data) count as one file. They are never rep
 
 **Hash cache.** Hashes are saved between runs (`~/Library/Caches/oxide_clean/hashes.tsv` on macOS), so scanning the same folder again skips files that haven't changed. A hash is reused only if the file's size, modification time, change time (ctime) and inode all match, which catches edits even when tools preserve the modification time. A corrupt or outdated cache is ignored, entries unused for 90 days are dropped, and `--no-cache` turns it off. See [ADR-0003](docs/adr/0003-hash-cache.md).
 
-**Moving to the Trash never trusts the cache.** Right before acting, the kept copy and every extra copy are re-read from disk. If anything changed, that file (or the whole group, if the kept copy changed) is skipped. Duplicates are listed with the space that would be recovered. In the menu you then choose what to do:
+**Moving to the Trash never trusts the cache.** Right before acting, the kept copy and every extra copy are re-read from disk, and each must still be the very file that was scanned, not a link or another file put in its place. If anything changed, that file (or the whole group, if the kept copy changed) is skipped. Duplicates are listed with the space that would be recovered. In the menu you then choose what to do:
 
 - `y` moves every extra copy to the Trash.
 - Group numbers (`1,3,5-7`) move only those groups.
@@ -287,8 +287,10 @@ Details: [ADR-0008](docs/adr/0008-screenshots.md).
 - **Downloads in progress stay**, and so does anything changed in the last 10 minutes.
 - **Each file is checked again** right before it moves: one that changed since the plan stays.
 - **Every move is logged** in `.oxide_clean_organize.tsv` inside the folder. `--undo` (or `undo` in the menu) puts files back, newest first, again without overwriting. Whatever can't be put back stays in the log to retry.
+- **Links are never followed.** If a destination folder such as `Images` is a link to another place, its files stay. If the log is a link, nothing moves at all.
+- **Names the log can't hold stay**: those with tabs, line breaks or invalid UTF-8.
 
-Moving onto exFAT or FAT32 drives isn't supported yet: those files are reported as not moved. Details: [ADR-0007](docs/adr/0007-organize-files.md).
+Moving onto exFAT or FAT32 drives isn't supported yet: those files are reported as not moved. Details: [ADR-0007](docs/adr/0007-organize-files.md), and [ADR-0010](docs/adr/0010-hostile-folders.md) for folders prepared by someone else.
 
 ---
 
@@ -360,6 +362,7 @@ tests/
 2. `core/` never prints or reads input; it returns data or a typed error.
 3. No source file grows past 500 lines; split it by responsibility instead.
 4. Unit tests live in `src/tests/`, not inside the production files, and every file there must be loaded by a `#[path]` (otherwise its tests would silently never run).
+5. `ui/` and `app/` print names and paths only through the helpers in `ui/style.rs`, because a name can hold codes the terminal obeys.
 
 On top of that, CI rejects unformatted code (`cargo fmt --check`) and any clippy warning. See [ADR-0002](docs/adr/0002-modular-architecture.md) for the reasoning and a short "how to add a feature" guide.
 
@@ -371,10 +374,10 @@ On top of that, CI rejects unformatted code (`cargo fmt --check`) and any clippy
 cargo test
 ```
 
-- **Unit tests** live in `src/tests/`, one file per module (e.g. `src/tests/core_duplicates_trash.rs` for `src/core/duplicates/trash.rs`). Each module loads its file with `#[cfg(test)] #[path = "…"] mod tests;`, so the tests can still reach private items. They cover ignore rules, duplicate detection (oldest kept, hardlinks, same prefix with different content, kept copy changed before trashing), matching folders typed by the user, forgotten files (every rule and edge case), build folders (what counts, what doesn't, symlinks, hardlinks), organizing (never overwriting, files changed after the plan, names differing only in case or not valid UTF-8, words with accents in either Unicode form, undo and log lines that try to leave the folder), screenshots (names in both languages, the macOS mark read from a real file, photo libraries skipped), file queries, similarity scoring, size and age formatting, exit commands and argument parsing.
+- **Unit tests** live in `src/tests/`, one file per module (e.g. `src/tests/core_duplicates_trash.rs` for `src/core/duplicates/trash.rs`). Each module loads its file with `#[cfg(test)] #[path = "…"] mod tests;`, so the tests can still reach private items. They cover ignore rules, duplicate detection (oldest kept, hardlinks, same prefix with different content, kept copy changed before trashing), matching folders typed by the user, forgotten files (every rule and edge case), build folders (what counts, what doesn't, symlinks, hardlinks), organizing (never overwriting, files changed after the plan, names differing only in case, names the log can't hold, words with accents in either Unicode form, undo and log lines that try to leave the folder), hostile folders (links in place of folders, files or the log, and files swapped after the scan), screenshots (names in both languages, the macOS mark read from a real file, photo libraries skipped), file queries, similarity scoring, size and age formatting, exit commands and argument parsing.
 - **Property tests** in `src/tests/core_duplicates_props.rs` build 150 random folders per run (exact copies, same-prefix-different-tail files, hardlinks, empty files, sizes around the 4 KB boundary). They check that detection matches a brute-force byte comparison with no cache, a cold cache and a warm cache. After moving the copies (to a fake Trash), they check that no content was lost, no duplicates remain and the freed space is what was promised. A failure prints the seed that reproduces it.
 - **More property tests:** forgotten files are checked against the rules written independently, and every file must land in exactly one group. Build folders are checked on random projects mixed with look-alikes: exactly the build folders must be listed, no look-alike and none missed. Moving every movable one (to a fake Trash) must leave every other file identical, byte for byte.
-- **End-to-end tests** in `tests/cli.rs` run the compiled binary against a temporary folder and check what the user sees: output and exit codes for every CLI action, the refusal to trash or move files without a terminal, undoing an organized folder, and the interactive menus. Two of them use real tools, offline: a Rust project and a Node project are built, lose their build folder, are rebuilt, and must still run. `cargo` is always there; the Node one needs `npm`, and says it was skipped if it isn't installed. A run that takes more than 30 seconds fails its test, so a hang shows up as a failure instead of a stuck build.
+- **End-to-end tests** in `tests/cli.rs` run the compiled binary against a temporary folder and check what the user sees: output and exit codes for every CLI action, the refusal to trash or move files without a terminal, undoing an organized folder, names with terminal codes, and the interactive menus. Two of them use real tools, offline: a Rust project and a Node project are built, lose their build folder, are rebuilt, and must still run. `cargo` is always there; the Node one needs `npm`, and says it was skipped if it isn't installed. A run that takes more than 30 seconds fails its test, so a hang shows up as a failure instead of a stuck build.
 - **Mutation testing** checks the tests themselves: [cargo-mutants](https://mutants.rs) breaks `src/core` one small change at a time and reports the changes no test noticed. 95% of them are caught (701 of 735), and each of the 34 left has a reason recorded. How to run it, the rules for what each survivor means, and what it found are in [ADR-0009](docs/adr/0009-mutation-testing.md).
 
 **Continuous integration:** GitHub Actions (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` on macOS and Linux for every push to `master` and every pull request. Any new warning fails the build. A separate job runs `cargo audit` against the [RustSec](https://rustsec.org) advisory database, on every push and also every Monday, since new vulnerabilities get published even when the code doesn't change.
@@ -398,9 +401,9 @@ This project started on 2026-09-24 as one 583-line `main.rs` with four tests. Th
 
 | | First commit (`f142952`) | Now |
 |---|---|---|
-| Rust code | 1,550 lines in 6 files | ~10,500 lines in 57 files |
-| Tests | 4 | 178, including property and end-to-end tests, checked by mutation testing |
-| Recorded decisions | none | 8 ADRs in `docs/adr/` |
+| Rust code | 1,550 lines in 6 files | ~13,300 lines in 66 files |
+| Tests | 4 | 196, including property and end-to-end tests, checked by mutation testing |
+| Recorded decisions | none | 9 ADRs in `docs/adr/` |
 | Moving files to the Trash | the first file found was kept, the first error stopped everything, nothing was checked again | listed first, confirmed, re-checked on disk right before acting, every skip explained |
 
 **Plan before writing code.** Before each feature I now list what already exists that I can reuse and what can go wrong. `--organize` started as a list of fifteen failure scenarios, and most of them became tests.
