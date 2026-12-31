@@ -75,16 +75,16 @@ The code that moves files was the best covered from the start: 91% caught before
 4. **A third test that couldn't fail:** the corrupt-cache test wrote cache lines for a file id (`1 2`) that never matches the real file, so the hash was recomputed whatever the cache said. It now starts from a real cache, checks that this cache *is* reused, then damages it field by field.
 5. **Whole paths never exercised:** no valid PDF was ever read (only damaged ones), no zip entry had an extra field or comment, no `&lt;` `&gt;` `&quot;` `&apos;` was decoded, no unreadable folder was counted, and two mutants of `year_of` gave the wrong year on 799 early-March days between 1970 and 1999 without any test noticing (the real code was right; nothing proved it). It is now compared with the calendar for every day from 1970 to 2400.
 
-**The 34 that remain.** A new run that shows a survivor not on this list is a new gap.
+**The 34 that remained, plus one.** A new run that shows a survivor not on this list is a new gap. Line numbers are those of 0.1.1, measured again on the files it changed (ADR-0010). That run added `models.rs:114`, and found one new gap: a check added for hostile logs had left the test for a damaged log testing nothing. It has a test again.
 
 | Why it needs no test | Where |
 |---|---|
-| Equivalent: a `<`/`>` that only differs when a time or size equals the limit exactly | `artifact_trash.rs:84`, `organize/mod.rs:374`, `screenshots.rs:83`, `screenshots.rs:206`, `old_files.rs:75`, `similarity/mod.rs:319`, `similarity/mod.rs:385` |
-| Equivalent: same result by another route | `organize/mod.rs:402:49` and `:405` (0 different days from 1970 to 2400, checked one by one), `docx.rs:46`, `:48`, `:148`, `similarity/mod.rs:304`, `similarity/terms.rs:95`, `:96` |
+| Equivalent: a `<`/`>` that only differs when a time or size equals the limit exactly | `artifact_trash.rs:85`, `organize/mod.rs:403`, `screenshots.rs:83`, `screenshots.rs:206`, `old_files.rs:75`, `similarity/mod.rs:319`, `similarity/mod.rs:385` |
+| Equivalent: same result by another route | `organize/mod.rs:431:49` and `:434` (0 different days from 1970 to 2400, checked one by one), `docx.rs:46`, `:48`, `:148`, `similarity/mod.rs:304`, `similarity/terms.rs:95`, `:96` |
 | Only affects speed | `duplicates/hashing.rs:64` (×2, thread count), `duplicates/mod.rs:256` (an extra full hash), `similarity/terms.rs:65` (hash buckets, then real equality) |
-| Can't be reached by a test: a metadata read that fails, or input the caller never passes | `artifacts.rs:234` (×2), `:250`, `:251` (×2), `similarity/terms.rs:131` |
-| Code for other platforms, not compiled on macOS | `artifacts.rs:284`, `models.rs:96` (×2), `models.rs:119`, `duplicates/hash_cache.rs:242`, `screenshots.rs:165` (caught on Linux in CI) |
-| The real Trash, which tests never touch on purpose | `trash.rs:26`, `duplicates/trash.rs:48` |
+| Can't be reached by a test: a metadata read that fails, or input the caller never passes | `artifacts.rs:236` (×2), `:252`, `:253` (×2), `similarity/terms.rs:131` |
+| Code for other platforms, not compiled on macOS | `artifacts.rs:286`, `models.rs:104` (×2), `:114`, `:137`, `duplicates/hash_cache.rs:242`, `screenshots.rs:165` (caught on Linux in CI) |
+| The real Trash, which tests never touch on purpose | `trash.rs:26`, `duplicates/trash.rs:51` |
 | The panic hook for broken PDFs: would need to capture the process's stderr | `similarity/mod.rs:170` |
 
 ## Options Considered

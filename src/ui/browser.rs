@@ -3,7 +3,7 @@
 use crate::core::scanner::list_accessible_subdirectories;
 use crate::ui::input::{home_dir, is_one_of, read_line_from_user};
 use crate::ui::report::print_accessible_directories;
-use crate::ui::style::{error, hint, prompt};
+use crate::ui::style::{error, full_path, hint, prompt, safe};
 use std::path::{Path, PathBuf};
 
 /// Lets the user walk their folders starting from home.
@@ -17,7 +17,7 @@ pub fn run_directory_browser() -> Option<PathBuf> {
             Err(err) => {
                 eprintln!(
                     "Could not list '{}': {}",
-                    current_browser_dir.display(),
+                    full_path(&current_browser_dir),
                     err
                 );
                 return None;
@@ -66,7 +66,7 @@ fn print_choices(dir: &Path, has_folders: bool) {
     if has_folders {
         println!("  • Type a number   to open that folder");
     }
-    println!("  • Type s          to scan '{}'", here);
+    println!("  • Type s          to scan '{}'", safe(here));
     println!("  • Type ..         to go up one level");
     println!("  • Type 0          to go back");
 }

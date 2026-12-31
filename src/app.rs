@@ -35,7 +35,7 @@ use crate::ui::progress::with_spinner;
 use crate::ui::report::{
     print_filtered_files, print_old_files, print_same_name_results, print_top_largest,
 };
-use crate::ui::style::{hint, plural};
+use crate::ui::style::{full_path, hint, plural};
 use std::fmt;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -65,10 +65,10 @@ pub enum AppError {
 impl fmt::Display for AppError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            AppError::NotADirectory(path) => write!(f, "'{}' is not a directory", path.display()),
+            AppError::NotADirectory(path) => write!(f, "'{}' is not a directory", full_path(path)),
             AppError::Scan(err) => write!(f, "scan failed: {}", err),
-            AppError::UnreadableFile { path, source } => write!(f, "cannot read '{}': {}", path.display(), source),
-            AppError::NotAFile(path) => write!(f, "'{}' is not a file", path.display()),
+            AppError::UnreadableFile { path, source } => write!(f, "cannot read '{}': {}", full_path(path), source),
+            AppError::NotAFile(path) => write!(f, "'{}' is not a file", full_path(path)),
             AppError::Similarity(err) => write!(f, "{}", err),
             AppError::NoTerminalToConfirm => f.write_str(
                 "Nothing was moved: there's no terminal to ask for confirmation (pass --yes to skip it)",
@@ -77,7 +77,7 @@ impl fmt::Display for AppError {
             AppError::NoCopyInside(path) => write!(
                 f,
                 "no duplicate group has a copy inside '{}'; nothing was changed",
-                path.display()
+                full_path(path)
             ),
         }
     }

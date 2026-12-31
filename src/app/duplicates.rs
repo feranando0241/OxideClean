@@ -15,7 +15,7 @@ use crate::ui::duplicates::{
 };
 use crate::ui::input::{home_dir, resolve_user_folder};
 use crate::ui::progress::with_spinner;
-use crate::ui::style::{hint, plural};
+use crate::ui::style::{full_path, hint, plural};
 use std::path::{Path, PathBuf};
 
 /// What happens after the duplicate groups are shown.
@@ -141,7 +141,7 @@ fn find_duplicates(files: &[FileInfo], use_cache: bool) -> Vec<DuplicateGroup> {
     {
         hint(&format!(
             "(Couldn't save the hash cache at {}: {})",
-            path.display(),
+            full_path(path),
             err
         ));
     }

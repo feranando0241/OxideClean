@@ -1,6 +1,6 @@
 # ADR-0007: Organizing files into folders
 
-**Status:** Accepted
+**Status:** Accepted, extended by [ADR-0010](0010-hostile-folders.md) (links, and names the log can't hold)
 **Date:** 2026-11-08
 **Deciders:** M4DEN5K (project owner)
 
@@ -65,5 +65,5 @@ The log is a plain file anyone can edit, so undo acts only on lines with the exa
 - Copies made without keeping dates (plain `cp`, Finder) are sorted by the copy's date, the same limit as ADR-0004.
 - Other apps that remember paths (recent documents, photo catalogs) lose track of moved files until they are put back.
 - In iCloud Drive or Dropbox folders, every move syncs.
-- A name with a tab, a newline or invalid UTF-8 is moved, but its log line can't be undone.
-- **What the tests prove:** the plan never moves subfolder or hidden files, never overwrites (including a file that appears after planning), never moves a file changed after planning, keeps non-UTF-8 names exactly, and plans nothing on a second run. Undo puts everything back without overwriting, keeps what it couldn't undo in the log, and ignores lines that point outside the folder. **What they don't:** the 10-minute rule against real old files end to end, because a file's ctime can't be set back. The tests judge from a `now` far in the future instead.
+- A name with a control character (a tab, a newline) or invalid UTF-8 stays where it is, because its log line couldn't be undone. Until 0.1.1 it was moved (ADR-0010).
+- **What the tests prove:** the plan never moves subfolder or hidden files, never overwrites (including a file that appears after planning), never moves a file changed after planning, leaves alone names the log can't hold, and plans nothing on a second run. Undo puts everything back without overwriting, keeps what it couldn't undo in the log, and ignores lines that point outside the folder. **What they don't:** the 10-minute rule against real old files end to end, because a file's ctime can't be set back. The tests judge from a `now` far in the future instead.

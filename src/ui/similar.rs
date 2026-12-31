@@ -11,8 +11,8 @@ use crate::core::similarity::{
 use crate::ui::input::{pick, read_line_from_user};
 use crate::ui::report::{print_trash_outcome, system_refused};
 use crate::ui::style::{
-    bar, bold, dim, error, folder_of, format_age, format_size, green, header, hint, plural, prompt,
-    relative, truncate, yellow,
+    bar, bold, dim, error, folder_of, format_age, format_size, green, header, hint, name_of,
+    plural, prompt, relative, truncate, yellow,
 };
 use std::path::Path;
 use std::time::SystemTime;
@@ -29,7 +29,7 @@ pub fn print_similarity_results(
     found: &SimilarDocuments,
     threshold: f64,
 ) {
-    header(&format!("Documents similar to '{}'", target.name()));
+    header(&format!("Documents similar to '{}'", name_of(target)));
     hint(&format!("Showing matches of {:.0}% or more.", threshold));
     print_legend();
 
@@ -124,7 +124,7 @@ fn print_similarity_match(root: &Path, target: &FileInfo, m: &SimilarityMatch) {
         "{}  {}  {}{}",
         score_cell(m.similarity_percentage),
         bar(m.similarity_percentage, 100.0, 20),
-        truncate(m.candidate_file.name(), NAME_W),
+        truncate(&name_of(&m.candidate_file), NAME_W),
         version
     );
     let shared = shared_text(

@@ -16,7 +16,7 @@ use crate::ui::picker::select_file_paginated;
 use crate::ui::report::{
     print_accessible_directories, print_summary, print_top_largest, print_tree,
 };
-use crate::ui::style::{bold, dim, error, header, hint, prompt};
+use crate::ui::style::{bold, dim, error, full_path, header, hint, name_of, prompt};
 use std::path::{Path, PathBuf};
 
 // ─────────────────────────────────────────────────────────────
@@ -58,11 +58,14 @@ pub fn run_interactive() {
 fn typed_folder(input: &str) -> Option<PathBuf> {
     let path = resolve_user_path(input);
     if !path.exists() {
-        error(&format!("Folder not found: {}", path.display()));
+        error(&format!("Folder not found: {}", full_path(&path)));
         hint("  Check the spelling, or type b to browse your folders.");
         None
     } else if !path.is_dir() {
-        error(&format!("That's a file, not a folder: {}", path.display()));
+        error(&format!(
+            "That's a file, not a folder: {}",
+            full_path(&path)
+        ));
         None
     } else {
         Some(path)
@@ -73,11 +76,11 @@ fn typed_folder(input: &str) -> Option<PathBuf> {
 /// again when the menu reports that files were moved into new places.
 pub fn process_target_path(target_path: &Path, options: &RunOptions) {
     loop {
-        hint(&format!("\nScanning {} …", target_path.display()));
+        hint(&format!("\nScanning {} …", full_path(target_path)));
 
         match app::scan(target_path, options) {
             Ok(files) if files.is_empty() => {
-                println!("No files found in {}.", target_path.display());
+                println!("No files found in {}.", full_path(target_path));
                 hint("Hidden folders and system/build folders (like node_modules) are skipped.");
                 return;
             }
@@ -335,7 +338,7 @@ fn run_similarity_steps(root: &Path, files: &[FileInfo]) {
 
     hint(&format!(
         "\nComparing '{}' with the other documents …",
-        selected.name()
+        name_of(selected)
     ));
 
     if let Err(err) = app::show_similar_documents(root, selected, files, threshold) {

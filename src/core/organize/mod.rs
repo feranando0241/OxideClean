@@ -142,6 +142,12 @@ pub enum MoveSkip {
     DestinationExists,
     /// Another file in this plan goes to the same name.
     SameDestination,
+    /// The subfolder is a link to somewhere else: organizing would send the
+    /// file out of the folder, and undoing would take one from outside.
+    FolderIsLink,
+    /// Its name has a tab, a line break or bytes that aren't text, which the
+    /// log can't hold: the move couldn't be undone.
+    NameNotLoggable,
     /// It looks like a download or a save still in progress.
     InProgress,
     /// Missing, replaced, or its size or date changed since the scan.
@@ -303,12 +309,26 @@ fn reason_to_stay(
     if IN_PROGRESS_EXTENSIONS.contains(&file.extension_or("")) || recently_changed(file, now) {
         return Some(MoveSkip::InProgress);
     }
+    if !is_loggable(&file.path) {
+        return Some(MoveSkip::NameNotLoggable);
+    }
+    if to.parent().is_some_and(is_link) {
+        return Some(MoveSkip::FolderIsLink);
+    }
     if fs::symlink_metadata(to).is_ok() {
         return Some(MoveSkip::DestinationExists);
     }
     // Lowercase: the default macOS disk treats "A.jpg" and "a.jpg" as the same name
     let is_free = taken.insert(to.to_string_lossy().to_lowercase());
     (!is_free).then_some(MoveSkip::SameDestination)
+}
+
+/// True if the log can hold the name of `path` and give it back intact: text,
+/// with no tab or line break to be taken for the log's own.
+fn is_loggable(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| !name.contains(char::is_control))
 }
 
 /// Moves every file of `plan`, checking each one first.
@@ -329,9 +349,13 @@ pub fn apply_with(
         let from = &planned.file.path;
         let outcome = recheck(planned, now).and_then(|()| {
             let folder = planned.to.parent().expect("destination is inside root");
-            fs::create_dir_all(folder)
-                .and_then(|()| mv(from, &planned.to))
-                .map_err(refused)
+            fs::create_dir_all(folder).map_err(refused)?;
+            // After creating it, which accepts a link to a folder as if it
+            // were the folder; the plan's check may be minutes old by now
+            if is_link(folder) {
+                return Err(MoveSkip::FolderIsLink);
+            }
+            mv(from, &planned.to).map_err(refused)
         });
         match outcome {
             Ok(()) => report.moved.push((from.clone(), planned.to.clone())),
@@ -340,6 +364,11 @@ pub fn apply_with(
         on_progress(done + 1, plan.moves.len());
     }
     report
+}
+
+/// True if `path` itself is a symlink, wherever it leads (even nowhere).
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink())
 }
 
 /// The reason to report when the system refuses a move. A name that got
@@ -409,3 +438,7 @@ fn year_of(t: SystemTime) -> Option<i64> {
 #[cfg(test)]
 #[path = "../../tests/core_organize.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/core_organize_hostile.rs"]
+mod hostile_tests;

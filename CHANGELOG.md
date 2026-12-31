@@ -4,6 +4,44 @@ All notable changes to OxideClean are listed here. Versions follow
 [Semantic Versioning](https://semver.org); while the version starts with 0,
 command-line flags may still change between minor versions.
 
+## [0.1.1] - 2026-12-30
+
+Security fixes. In 0.1.0, a folder prepared by someone else could make
+OxideClean act outside it. Update before using `--organize`, `--undo` or any
+move to the Trash on a folder you received from someone.
+
+### Security
+
+- **Organize and undo don't follow links.** With a subfolder that was a
+  symlink, files could be moved out of the folder, or taken from outside it.
+- **The organize log must be a regular file.** Through a link, file names
+  could be written into any of your files, such as your shell's settings. It
+  is now checked before anything moves.
+- **The last copy can't be lost to a swapped file.** If the copy being kept
+  was replaced by a link to the other one after the scan, the only real copy
+  went to the Trash. Each file must now be the very one that was scanned. Not
+  available on Windows.
+- **File names can't control the terminal.** Codes hidden in a name could
+  erase or fake lines of a list. They are now shown as text, like `\u{1b}`.
+
+### Added
+
+- `--version` (`-V`) shows which version you have. 0.1.0 doesn't know it.
+- `SECURITY.md`: how to report a problem in private.
+
+### Fixed
+
+- Organize leaves alone files whose name its log can't hold (tabs, line
+  breaks, invalid UTF-8). They were moved, and `--undo` couldn't bring them
+  back.
+
+### Changed
+
+- If one of the folders organize would use (such as `Images`) is a link you
+  made on purpose, files are no longer moved into it.
+
+The reasoning is in [ADR-0010](https://github.com/feranando0241/OxideClean/blob/master/docs/adr/0010-hostile-folders.md).
+
 ## [0.1.0] - 2026-12-09
 
 The first release: the terminal tool. The desktop window (`--features gui`)
@@ -52,4 +90,5 @@ Run `oxide_clean` with no arguments for the interactive menus, or
 - Similar documents finds copies and versions well, but two different
   documents on the same topic usually score low (15–20%).
 
+[0.1.1]: https://github.com/feranando0241/OxideClean/releases/tag/v0.1.1
 [0.1.0]: https://github.com/feranando0241/OxideClean/releases/tag/v0.1.0

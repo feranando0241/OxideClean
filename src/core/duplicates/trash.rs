@@ -41,7 +41,10 @@ pub enum SkipReason {
 /// cache. On purpose this function has no access to the cache:
 /// - the kept file is re-hashed; if it is missing or its content changed, the
 ///   whole group is skipped, so the last good copy is never trashed;
-/// - each copy is re-hashed; one that no longer matches is skipped.
+/// - each copy is re-hashed; one that no longer matches is skipped;
+/// - both must still be the very files that were scanned, checked once more
+///   right before each move: the same content can be read through a link that
+///   leads to the copy itself.
 ///
 /// `on_progress` gets `(verified, total)` over every file involved.
 pub fn trash_duplicates(groups: &[DuplicateGroup], on_progress: Progress) -> TrashReport {
@@ -68,20 +71,14 @@ pub fn remove_duplicates(
         let current = current_hashes(group, &|| {
             on_progress(verified.fetch_add(1, Ordering::Relaxed) + 1, total);
         });
-        let unchanged = |file: &FileInfo| current.get(&file.path) == Some(&group.hash);
-
-        if !unchanged(group.original()) {
-            let reason = SkipReason::KeptCopyChanged(group.original().path.clone());
-            for path in group.paths_to_remove() {
-                report.failed.push((path.path.clone(), reason.clone()));
-            }
-            continue;
-        }
+        let unchanged = |file: &FileInfo| {
+            current.get(&file.path) == Some(&group.hash) && file.unchanged_on_disk().is_some()
+        };
 
         for copy in group.extras() {
             // ponytail: hardlinks outside the scanned folder aren't seen, so the
             // space may not really come back; compare st_nlink if that matters.
-            if remove_copy(copy, &unchanged, remove, &mut report) {
+            if remove_copy(copy, group.original(), &unchanged, remove, &mut report) {
                 report.freed_bytes += group.file_size;
             }
         }
@@ -108,20 +105,24 @@ fn current_hashes(
 }
 
 /// Moves every path of one extra copy, leaving in place (and reporting) the
-/// ones that changed or that the system refused. True if all of them went:
+/// ones that changed or that the system refused, and all of them if `kept`
+/// is no longer there to hold the content. True if all of them went:
 /// a copy's space comes back only once every one of its paths is gone.
 fn remove_copy(
     copy: &FileCopy,
+    kept: &FileInfo,
     unchanged: &dyn Fn(&FileInfo) -> bool,
     remove: &dyn Fn(&Path) -> Result<(), String>,
     report: &mut TrashReport,
 ) -> bool {
     let mut every_path_moved = true;
     for path in &copy.paths {
-        let outcome = if unchanged(path) {
-            remove(&path.path).map_err(SkipReason::CouldNotMove)
-        } else {
+        let outcome = if !unchanged(kept) {
+            Err(SkipReason::KeptCopyChanged(kept.path.clone()))
+        } else if !unchanged(path) {
             Err(SkipReason::ChangedSinceScan)
+        } else {
+            remove(&path.path).map_err(SkipReason::CouldNotMove)
         };
         match outcome {
             Ok(()) => report.moved += 1,

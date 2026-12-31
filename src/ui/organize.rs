@@ -3,7 +3,7 @@
 use crate::core::organize::{MoveReport, MoveSkip, OrganizeBy, OrganizePlan, PlannedMove};
 use crate::ui::input::confirm;
 use crate::ui::report::system_refused;
-use crate::ui::style::{bold, dim, error, format_size, header, hint, plural, relative};
+use crate::ui::style::{bold, dim, error, format_size, full_path, header, hint, plural, relative};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -51,7 +51,7 @@ fn print_planned_folder(root: &Path, folder: &Path, moves: &[&PlannedMove]) {
     );
     for planned in moves.iter().take(NAMES_PER_FOLDER) {
         let name = planned.to.file_name().unwrap_or_default();
-        println!("    {}", name.to_string_lossy());
+        println!("    {}", full_path(name.as_ref()));
     }
     if moves.len() > NAMES_PER_FOLDER {
         println!(
@@ -125,7 +125,7 @@ pub fn print_move_report(
         Some(err) => {
             error(&format!(
                 "Couldn't save the log at {}: {}. Where each file went:",
-                log.display(),
+                full_path(log),
                 err
             ));
             for (from, to) in &report.moved {
@@ -147,6 +147,13 @@ fn print_skipped(root: &Path, skipped: &[(PathBuf, MoveSkip)]) {
                 "a file with that name is already in the folder".to_string()
             }
             MoveSkip::SameDestination => "another file here goes to the same name".to_string(),
+            MoveSkip::FolderIsLink => {
+                "its folder is a link to another place, so it was left alone".to_string()
+            }
+            MoveSkip::NameNotLoggable => {
+                "its name has characters the undo log can't hold, so it couldn't be put back"
+                    .to_string()
+            }
             MoveSkip::InProgress => "it changed moments ago, maybe still downloading".to_string(),
             MoveSkip::ChangedSinceScan => "it changed since the list was made".to_string(),
             MoveSkip::CouldNotMove(message) => system_refused(message),

@@ -1,6 +1,6 @@
 //! The log of the moves made by organizing, and undoing them from it.
 
-use super::{MoveReport, MoveSkip, move_no_overwrite, refused};
+use super::{MoveReport, MoveSkip, is_link, move_no_overwrite, refused};
 use crate::core::Progress;
 use std::fs;
 use std::io;
@@ -10,11 +10,27 @@ use std::path::{Component, Path, PathBuf};
 /// travels with it and is never organized itself.
 pub const LOG_NAME: &str = ".oxide_clean_organize.tsv";
 
+/// Where the log of `root` is, or an error if something other than a regular
+/// file is there. Whoever prepares a folder can put a link in its place, and
+/// the log would then be written into any file of the user (`~/.zshrc`: a file
+/// name can hold a command). Everything that opens the log goes through here.
+fn log_path(root: &Path) -> io::Result<PathBuf> {
+    let log = root.join(LOG_NAME);
+    match fs::symlink_metadata(&log) {
+        Ok(found) if !found.is_file() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "it isn't a regular file (it may be a link), so it was left alone",
+        )),
+        _ => Ok(log),
+    }
+}
+
 /// Appends one `from<TAB>to` line per move to `root/LOG_NAME`, creating it
 /// if needed, so every move can be undone. Paths are relative to `root`, so
 /// the log still works if the folder is moved or reached by another path.
-// ponytail: paths are written with `display()`, so a name with a tab, a
-// newline or invalid UTF-8 can't be undone from the log; escape if one shows up.
+// ponytail: a name with a tab, a line break or invalid UTF-8 wouldn't survive
+// this format, so `plan_organize` never moves one; escape them here if
+// organizing such files is ever needed.
 pub fn append_log(root: &Path, moved: &[(PathBuf, PathBuf)]) -> io::Result<()> {
     use std::io::Write;
     let rel = |path: &PathBuf| {
@@ -30,7 +46,7 @@ pub fn append_log(root: &Path, moved: &[(PathBuf, PathBuf)]) -> io::Result<()> {
     fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(root.join(LOG_NAME))?
+        .open(log_path(root)?)?
         .write_all(lines.as_bytes())
 }
 
@@ -41,7 +57,7 @@ fn log_lines(text: &str) -> impl Iterator<Item = &str> {
 
 /// How many moves the log of `root` holds; 0 when there is no log.
 pub fn logged_moves(root: &Path) -> io::Result<usize> {
-    match fs::read_to_string(root.join(LOG_NAME)) {
+    match fs::read_to_string(log_path(root)?) {
         Ok(text) => Ok(log_lines(&text).count()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(0),
         Err(err) => Err(err),
@@ -62,7 +78,7 @@ pub fn undo_with(
     on_progress: Progress,
     mv: &dyn Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<MoveReport> {
-    let log = root.join(LOG_NAME);
+    let log = log_path(root)?;
     let text = fs::read_to_string(&log)?;
     let lines: Vec<&str> = log_lines(&text).collect();
     let mut report = MoveReport::default();
@@ -108,7 +124,7 @@ fn restore(
         .map(|(a, b)| (Path::new(a), Path::new(b)))
         .ok_or_else(|| (root.join(line), MoveSkip::NotFromThisFolder))?;
     // The log is a plain file anyone can edit: only act on the exact shapes
-    // organizing writes, so a line can never reach outside `root`.
+    // organizing writes, so a line can't name a place outside `root`.
     let plain = |path: &Path, depth: usize| {
         path.components().count() == depth
             && path.components().all(|c| matches!(c, Component::Normal(_)))
@@ -117,6 +133,10 @@ fn restore(
         return Err((root.join(to), MoveSkip::NotFromThisFolder));
     }
     let (from, to) = (root.join(from), root.join(to));
+    // Nor reach one through a link: the check on the file below follows it
+    if to.parent().is_some_and(is_link) {
+        return Err((to, MoveSkip::FolderIsLink));
+    }
     if !fs::symlink_metadata(&to).is_ok_and(|m| m.is_file()) {
         return Err((to, MoveSkip::Gone));
     }

@@ -159,3 +159,86 @@ fn test_poisoned_cache_cannot_cause_a_deletion() {
         "a wrong cache must never cause a deletion"
     );
 }
+
+/// Two folders with the same photo; `new/` is the copy that would go.
+/// Returns the group and the paths of the kept file and the copy.
+#[cfg(unix)]
+fn old_and_new(dir: &Path) -> (Vec<DuplicateGroup>, PathBuf, PathBuf) {
+    use std::time::{Duration, SystemTime};
+    let (kept, copy) = (dir.join("old/photo.png"), dir.join("new/photo.png"));
+    for path in [&kept, &copy] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "the only photo").unwrap();
+    }
+    set_modified(&kept, SystemTime::now() - Duration::from_secs(3600));
+    let groups = detect(dir);
+    assert_eq!(groups[0].original().path, kept);
+    (groups, kept, copy)
+}
+
+#[cfg(unix)]
+#[test]
+fn test_kept_file_replaced_by_a_link_to_its_copy_protects_the_copy() {
+    let dir = temp_dir("swap_kept_file");
+    let (groups, kept, copy) = old_and_new(&dir);
+    // Reads the same through the link, but `copy` is now the only photo
+    fs::remove_file(&kept).unwrap();
+    std::os::unix::fs::symlink(&copy, &kept).unwrap();
+
+    let report = remove_duplicates(&groups, &no_progress, &fake_trash(&dir));
+
+    assert!(copy.exists(), "the last copy was moved");
+    assert_eq!(report.failed[0].1, SkipReason::KeptCopyChanged(kept));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_kept_folder_replaced_by_a_link_to_the_copy_protects_the_copy() {
+    let dir = temp_dir("swap_kept_folder");
+    let (groups, kept, copy) = old_and_new(&dir);
+    fs::remove_dir_all(dir.join("old")).unwrap();
+    std::os::unix::fs::symlink(dir.join("new"), dir.join("old")).unwrap();
+
+    let report = remove_duplicates(&groups, &no_progress, &fake_trash(&dir));
+
+    assert!(copy.exists(), "the last copy was moved");
+    assert_eq!(report.failed[0].1, SkipReason::KeptCopyChanged(kept));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_copy_folder_replaced_by_a_link_does_not_reach_outside() {
+    let (dir, outside) = (temp_dir("swap_copy"), temp_dir("swap_copy_outside"));
+    let (groups, _, _) = old_and_new(&dir);
+    fs::write(outside.join("photo.png"), "the only photo").unwrap();
+    fs::remove_dir_all(dir.join("new")).unwrap();
+    std::os::unix::fs::symlink(&*outside, dir.join("new")).unwrap();
+
+    let report = remove_duplicates(&groups, &no_progress, &fake_trash(&dir));
+
+    assert!(outside.join("photo.png").exists(), "it reached outside");
+    assert_eq!(report.failed[0].1, SkipReason::ChangedSinceScan);
+}
+
+/// Reading big files takes a while: the kept one can change after it was
+/// read and before its copy is moved.
+#[cfg(unix)]
+#[test]
+fn test_kept_file_lost_after_being_read_protects_the_copy() {
+    let dir = temp_dir("swap_late");
+    let (groups, kept, copy) = old_and_new(&dir);
+    // The last progress report comes once every file was read
+    let lose_kept = |done: usize, total: usize| {
+        if done == total {
+            fs::remove_file(&kept).unwrap();
+        }
+    };
+
+    let report = remove_duplicates(&groups, &lose_kept, &fake_trash(&dir));
+
+    assert!(copy.exists(), "the last copy was moved");
+    assert_eq!(
+        report.failed[0].1,
+        SkipReason::KeptCopyChanged(kept.clone())
+    );
+}

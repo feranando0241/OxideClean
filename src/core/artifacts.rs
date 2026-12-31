@@ -62,6 +62,8 @@ pub struct Artifact {
     /// The folder holding the project (and the artifact).
     pub project: PathBuf,
     pub path: PathBuf,
+    /// Which folder on disk was listed (see `FileInfo::id`).
+    pub id: Option<FileId>,
     pub kind: ArtifactKind,
     pub size: Usage,
     /// Entries that couldn't be read, so `size` may fall short.
@@ -429,6 +431,7 @@ fn measured_artifact(
     };
     Artifact {
         project,
+        id: FileId::of(&candidate.path),
         path: candidate.path,
         kind: candidate.kind,
         size: measured.size,

@@ -25,6 +25,9 @@ pub struct FileInfo {
     /// `modified` (or the birth time, on macOS) no tool can set it back.
     /// Off Unix, where std has no ctime, the creation time stands in.
     pub changed: Option<SystemTime>,
+    /// Which file on disk was scanned, so another one put at the same path
+    /// can be told apart. `None` off Unix.
+    pub id: Option<FileId>,
 }
 
 impl FileInfo {
@@ -42,6 +45,7 @@ impl FileInfo {
             modified: None,
             accessed: None,
             changed: None,
+            id: None,
         }
     }
 
@@ -51,20 +55,24 @@ impl FileInfo {
             modified: metadata.modified().ok(),
             accessed: metadata.accessed().ok(),
             changed: status_changed(metadata),
+            id: file_id(metadata),
             ..FileInfo::from_path(path, metadata.len())
         }
     }
 
     /// The file as it is on disk right now, or `None` if it is no longer the
     /// one that was scanned: missing, not a regular file any more (symlinks
-    /// aren't followed), or with a different size or modification date.
+    /// aren't followed), with a different size or modification date, or
+    /// another file altogether. That last one catches a link in place of one
+    /// of its folders, which leads to a file that may look just the same.
     /// Whatever moves a file checks this right before the move.
     pub fn unchanged_on_disk(&self) -> Option<FileInfo> {
         let metadata = fs::symlink_metadata(&self.path).ok()?;
         let current = FileInfo::from_metadata(self.path.clone(), &metadata);
         let same = metadata.is_file()
             && current.size_bytes == self.size_bytes
-            && current.modified == self.modified;
+            && current.modified == self.modified
+            && current.id == self.id;
         same.then_some(current)
     }
 
@@ -94,6 +102,16 @@ fn status_changed(m: &fs::Metadata) -> Option<SystemTime> {
 #[cfg(not(unix))]
 fn status_changed(m: &fs::Metadata) -> Option<SystemTime> {
     m.created().ok()
+}
+
+#[cfg(unix)]
+fn file_id(m: &fs::Metadata) -> Option<FileId> {
+    Some(FileId::from_metadata(m))
+}
+
+#[cfg(not(unix))]
+fn file_id(_m: &fs::Metadata) -> Option<FileId> {
+    None
 }
 
 /// Where a file's data lives on disk (device + inode). Every path to the same

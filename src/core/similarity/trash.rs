@@ -90,6 +90,13 @@ pub fn remove_same_text(
             if !same {
                 return Err(SameTextSkip::NoLongerSameText);
             }
+            // Again, since reading two long documents takes a while
+            if m.kept.unchanged_on_disk().is_none() {
+                return Err(SameTextSkip::KeptChanged(m.kept.path.clone()));
+            }
+            if m.file.unchanged_on_disk().is_none() {
+                return Err(SameTextSkip::ChangedSinceScan);
+            }
             remove(&file.path).map_err(SameTextSkip::CouldNotMove)?;
             Ok(file.size_bytes)
         },

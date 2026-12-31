@@ -77,6 +77,23 @@ fn core_never_prints_or_reads_input() {
 }
 
 #[test]
+fn names_from_disk_are_printed_safely() {
+    let shown: Vec<PathBuf> = rust_files(&src())
+        .into_iter()
+        .filter(|file| !file.starts_with(src().join("tests")))
+        .filter(|file| !file.starts_with(src().join("core")))
+        .filter(|file| !file.starts_with(src().join("gui"))) // not a terminal
+        .filter(|file| !file.ends_with("ui/style.rs"))
+        .collect();
+    let hits = find(&shown, &[".display()", ".to_string_lossy()", ".name())"]);
+    assert!(
+        hits.is_empty(),
+        "a file name can hold codes the terminal obeys. Print it with `full_path`, `relative`, `name_of` or `safe` from ui/style.rs:\n{}",
+        hits.join("\n")
+    );
+}
+
+#[test]
 fn source_files_stay_small() {
     let too_long: Vec<String> = rust_files(&src())
         .into_iter()

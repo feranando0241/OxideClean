@@ -9,8 +9,8 @@ use crate::core::models::FileInfo;
 use crate::core::old_files::{ARRIVAL_GRACE_DAYS, ForgottenFile, OldFiles};
 use crate::core::trash::TrashOutcome;
 use crate::ui::style::{
-    bar, bold, dim, folder_of, format_age, format_size, header, hint, plural, relative, rule,
-    size_cell, truncate, yellow,
+    bar, bold, dim, folder_of, format_age, format_size, full_path, header, hint, name_of, plural,
+    relative, rule, safe, size_cell, truncate, yellow,
 };
 use std::path::{Path, PathBuf};
 
@@ -31,7 +31,7 @@ pub fn print_summary(root: &Path, files: &[FileInfo]) {
     let total = total_size(files);
     let folder_count = group_by_folder(files).len();
 
-    header(&format!("Scan complete: {}", root.display()));
+    header(&format!("Scan complete: {}", full_path(root)));
     println!(
         "  {} in {} · {} in total",
         bold(&plural(files.len(), "file", "files")),
@@ -41,7 +41,7 @@ pub fn print_summary(root: &Path, files: &[FileInfo]) {
 
     let by_type: Vec<(String, Usage)> = usage_by_extension(files)
         .into_iter()
-        .map(|(ext, usage)| (ext.unwrap_or_else(|| "no ext".to_string()), usage))
+        .map(|(ext, usage)| (safe(ext.as_deref().unwrap_or("no ext")), usage))
         .collect();
 
     print_ranking(
@@ -59,7 +59,7 @@ fn folder_rows(root: &Path, files: &[FileInfo]) -> Vec<(String, Usage)> {
         .into_iter()
         .map(|(folder, usage)| {
             let label = folder.map_or("(directly in this folder)".to_string(), |f| {
-                format!("./{}", f)
+                format!("./{}", safe(&f))
             });
             (label, usage)
         })
@@ -96,7 +96,7 @@ pub fn print_tree(root: &Path, files: &[FileInfo]) {
 
     header(&format!(
         "All files in {}, folder by folder",
-        root.display()
+        full_path(root)
     ));
 
     for (folder, folder_files) in &grouped {
@@ -134,9 +134,9 @@ fn print_tree_folder(root: &Path, folder: &Path, files: &[FileInfo]) {
         println!(
             "  {} {:<NAME_W$} {:>10}  {}",
             dim(branch),
-            truncate(file.name(), NAME_W),
+            truncate(&name_of(file), NAME_W),
             format_size(file.size_bytes),
-            dim(file.extension_or("no ext"))
+            dim(&safe(file.extension_or("no ext")))
         );
     }
 }
@@ -156,7 +156,7 @@ pub fn print_top_largest(root: &Path, files: &[FileInfo]) {
         println!(
             "{:<4} {:<NAME_W$} {}  {}",
             i + 1,
-            truncate(file.name(), NAME_W),
+            truncate(&name_of(file), NAME_W),
             size_cell(file.size_bytes),
             dim(&folder_of(file, root))
         );
@@ -175,7 +175,7 @@ pub fn print_filtered_files(root: &Path, ext: &str, files: &[FileInfo]) {
     for file in files {
         println!(
             "{:<NAME_W$} {:>10}  {}",
-            truncate(file.name(), NAME_W),
+            truncate(&name_of(file), NAME_W),
             format_size(file.size_bytes),
             dim(&folder_of(file, root))
         );
@@ -190,13 +190,17 @@ pub fn print_filtered_files(root: &Path, ext: &str, files: &[FileInfo]) {
 
 /// Displays the interactive list of accessible directories.
 pub fn print_accessible_directories(parent_dir: &Path, dirs: &[PathBuf]) {
-    header(&format!("Folders in {}", parent_dir.display()));
+    header(&format!("Folders in {}", full_path(parent_dir)));
     if dirs.is_empty() {
         hint("There are no folders inside this one.");
     } else {
         for (i, dir) in dirs.iter().enumerate() {
             let folder_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("folder");
-            println!(" {} {}/", dim(&format!("[{:>2}]", i + 1)), folder_name);
+            println!(
+                " {} {}/",
+                dim(&format!("[{:>2}]", i + 1)),
+                safe(folder_name)
+            );
         }
     }
     println!();
@@ -217,7 +221,7 @@ pub fn print_same_name_results(root: &Path, groups: &[SameNameGroup]) {
     for group in groups {
         println!(
             "\n{}  {}",
-            bold(&group.shared_name),
+            bold(&safe(&group.shared_name)),
             dim(&format!("in {} places", group.files.len()))
         );
         for file in &group.files {
@@ -277,7 +281,7 @@ fn print_forgotten_table(root: &Path, forgotten: &[ForgottenFile]) {
         println!(
             "{:<4} {:<NAME_W$} {}  {:>10}  {}",
             i + 1,
-            truncate(old.file.name(), NAME_W),
+            truncate(&name_of(&old.file), NAME_W),
             size_cell(old.file.size_bytes),
             format_age(old.untouched),
             dim(&folder_of(&old.file, root))
@@ -367,5 +371,5 @@ pub fn print_trash_outcome<S>(
 
 /// How a move the system refused is worded, with the system's own message.
 pub fn system_refused(message: &str) -> String {
-    format!("the system refused: {}", message)
+    format!("the system refused: {}", safe(message))
 }

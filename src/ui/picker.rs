@@ -2,7 +2,7 @@
 
 use crate::core::models::FileInfo;
 use crate::ui::input::read_line_from_user;
-use crate::ui::style::{bold, dim, error, folder_of, hint, plural, prompt, truncate};
+use crate::ui::style::{bold, dim, error, folder_of, hint, name_of, plural, prompt, truncate};
 use std::path::Path;
 
 /// Documents shown per page.
@@ -63,7 +63,7 @@ pub fn select_file_paginated<'a>(root: &Path, files: &[&'a FileInfo]) -> Option<
             raw => match raw.parse::<usize>() {
                 Ok(number) if (1..=listed.len()).contains(&number) => {
                     let chosen = listed[number - 1];
-                    println!("Picked: {}", bold(chosen.name()));
+                    println!("Picked: {}", bold(&name_of(chosen)));
                     return Some(chosen);
                 }
                 Ok(_) => error(&format!("Pick a number from 1 to {}.", listed.len())),
@@ -95,7 +95,7 @@ fn print_page(root: &Path, listed: &[&FileInfo], page: usize, pages: usize, sear
         println!(
             "  {:>3}  {:<34}  {}",
             i + 1,
-            truncate(file.name(), 34),
+            truncate(&name_of(file), 34),
             dim(&truncate(&folder_of(file, root), 30)),
         );
     }
